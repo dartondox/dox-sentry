@@ -104,21 +104,64 @@ class SizeEstimate {
     }
   }
 
-  /// the JSON of the fields that [scope] adds to an event or a transaction
+  /// the JSON of the contexts of [scope] that are set. The list of runtimes
+  /// (set by the SDK) is added up from its texts. Reading the contexts
+  /// copies them all, so callers cache this ([ContextSizes]).
+  static int contextBytes(Scope scope) {
+    // a scope starts with a key for each known context, and the value of
+    // each is null: only the contexts that are set are encoded
+    Map<String, Object?>? contexts;
+    int runtimes = 0;
+    for (MapEntry<String, dynamic> c in scope.contexts.entries) {
+      Object? value = c.value;
+      if (value == null) continue;
+      if (value is List<SentryRuntime>) {
+        runtimes += runtimeBytes(value);
+      } else {
+        (contexts ??= <String, Object?>{})[c.key] = value;
+      }
+    }
+    if (contexts == null) return runtimes;
+    return (jsonBytes(contexts) ?? unknownAttachment) + runtimes;
+  }
+
+  /// The JSON of the fields that [scope] adds, except its contexts: the
+  /// user, the tags, the extra data and the fingerprint. Only the fields
+  /// that are set are encoded.
   static int scopeFieldBytes(Scope scope) {
     // `extra` is deprecated, but an event still carries it
     // ignore: deprecated_member_use
     Map<String, Object?> extra = scope.extra;
-    // most scopes have few fields: only the fields that are set are encoded
-    Map<String, Object?> fields = <String, Object?>{
-      if (scope.user != null) 'user': scope.user,
-      if (scope.tags.isNotEmpty) 'tags': scope.tags,
-      if (scope.contexts.isNotEmpty) 'contexts': scope.contexts,
-      if (extra.isNotEmpty) 'extra': extra,
-      if (scope.fingerprint.isNotEmpty) 'fingerprint': scope.fingerprint,
-    };
-    if (fields.isEmpty) return 0;
-    return jsonBytes(fields) ?? unknownAttachment;
+    Map<String, String> tags = scope.tags;
+    List<String> fingerprint = scope.fingerprint;
+    SentryUser? user = scope.user;
+    if (user == null && tags.isEmpty && extra.isEmpty && fingerprint.isEmpty) {
+      return 0;
+    }
+    return jsonBytes(<String, Object?>{
+          'user': ?user,
+          if (tags.isNotEmpty) 'tags': tags,
+          if (extra.isNotEmpty) 'extra': extra,
+          if (fingerprint.isNotEmpty) 'fingerprint': fingerprint,
+        }) ??
+        unknownAttachment;
+  }
+
+  /// An upper bound of the JSON of a list of runtimes: the length of each
+  /// text, and a fixed part for the keys and the separators.
+  static int runtimeBytes(List<SentryRuntime> list) {
+    int sum = 64;
+    for (SentryRuntime r in list) {
+      sum +=
+          256 +
+          jsonText(r.name ?? '') +
+          jsonText(r.version ?? '') +
+          jsonText(r.rawDescription ?? '') +
+          jsonText(r.build ?? '') +
+          jsonText(r.compiler ?? '') +
+          jsonText(r.key ?? '');
+    }
+    return sum;
   }
 
   /// the bytes of the attachments of [scope] that a transaction sends

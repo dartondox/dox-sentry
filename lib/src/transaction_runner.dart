@@ -50,6 +50,7 @@ class TransactionRunner {
       // an error of a request that is not sampled has this name too
       name: name,
       scrubber: _runtime.config.scrubber,
+      changes: _runtime.changes,
     );
     rs.baggage = incoming?.baggage;
     if (!sampled) return rs;
@@ -97,8 +98,9 @@ class TransactionRunner {
     int bytes =
         SizeEstimate.envelopeFixed +
         rs.spanBytes +
-        rs.fieldBytes(_runtime.urlMask) +
+        rs.fieldBytes(_runtime.urlMask, _runtime.contextSizes) +
         SizeEstimate.scopeFieldBytes(shared) +
+        _runtime.contextSizes.shared(shared, SizeEstimate.contextBytes) +
         SizeEstimate.transactionAttachmentBytes(shared);
     if (!_runtime.pending.admit(CaptureKind.transaction, bytes: bytes)) return;
     if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);

@@ -5,6 +5,7 @@ import 'package:dox_core/dox_core.dart';
 import 'package:meta/meta.dart';
 import 'package:sentry/sentry.dart';
 
+import 'scope_changes.dart';
 import 'sentry_internals.dart';
 import 'sentry_scrubber.dart';
 import 'size_estimate.dart';
@@ -94,10 +95,15 @@ class RequestScope {
     this._sampleRand,
     this._name,
     this.scrubber = const SentryScrubber(),
+    this._changes,
   }) : _request = request,
        _method = request?.method;
 
   final SentryOptions _options;
+  final ScopeChanges? _changes;
+
+  /// the value of the counter of context changes when the scope was made
+  int _builtAt = -1;
 
   /// cleans the breadcrumbs that the code adds to this request
   final SentryScrubber scrubber;
@@ -121,6 +127,7 @@ class RequestScope {
 
   Scope _build() {
     Scope scope = Scope(_options);
+    _builtAt = _changes?.contexts ?? -1;
     String? name = _name;
     if (name != null) scope.transaction = name;
     _traceId = _internals.prepare(
@@ -170,10 +177,14 @@ class RequestScope {
   /// data: the UTF-8 length of their JSON. It runs once, when a sampled
   /// transaction ends. Not for app code.
   @internal
-  int fieldBytes(UrlMask mask) {
+  int fieldBytes(UrlMask mask, ContextSizes sizes) {
     int sum = 0;
     Scope? scope = _scope;
-    if (scope != null) sum += SizeEstimate.scopeFieldBytes(scope);
+    if (scope != null) {
+      sum +=
+          SizeEstimate.scopeFieldBytes(scope) +
+          sizes.request(scope, _builtAt, SizeEstimate.contextBytes);
+    }
     SentryRequest? info = requestInfo(mask);
     if (info != null) {
       sum += SizeEstimate.jsonBytes(info) ?? SizeEstimate.unknownAttachment;
@@ -202,6 +213,8 @@ class RequestScope {
 
   /// A context (a block of fields) on the events of this request.
   void setContext(String key, List<ContextField> fields) {
+    // counted at once: the scope tells its observers later
+    _changes?.contexts++;
     scope.setContexts(key, <String, String>{
       for (ContextField f in fields) f.name: f.value,
     });

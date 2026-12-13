@@ -18,6 +18,7 @@ import 'instruments/view_instrument.dart';
 import 'log_bridge.dart';
 import 'request_hook.dart';
 import 'request_scope.dart';
+import 'scope_changes.dart';
 import 'sentry_config.dart';
 import 'sentry_host.dart';
 import 'sentry_http_client.dart';
@@ -47,6 +48,9 @@ class SentryProvider extends DoxProvider {
   final SentryConfig config;
 
   SentryHost? _host;
+
+  /// counts the changes of the contexts; made for each start
+  ScopeChanges _changes = ScopeChanges();
 
   /// the started instruments of this isolate
   List<Instrument> _instruments = const <Instrument>[];
@@ -88,6 +92,7 @@ class SentryProvider extends DoxProvider {
     if (!config.active) return;
     // a second start in the same isolate (tests): the old one stops first
     await _stop();
+    _changes = ScopeChanges();
     SentryOptions? options;
     try {
       await Sentry.init((SentryOptions o) {
@@ -103,6 +108,7 @@ class SentryProvider extends DoxProvider {
       hub: HubAdapter(),
       options: started,
       config: config,
+      changes: _changes,
     );
     _host = host;
     TransactionRunner runner = TransactionRunner(host);
@@ -154,7 +160,10 @@ class SentryProvider extends DoxProvider {
     // these belong to apps with a UI or a `package:http` client of the SDK
     o.captureFailedRequests = false;
     o.recordHttpBreadcrumbs = false;
-    o.enableScopeSync = false;
+    // the observer counts the changes of the contexts of the scopes, for
+    // the size of the transactions; there is no native side to sync
+    o.enableScopeSync = true;
+    o.addScopeObserver(_changes);
     o.attachThreads = false;
     Transport? transport = config.transport;
     if (transport != null) {
