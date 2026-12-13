@@ -68,7 +68,7 @@ The provider runs `Sentry.init` in each isolate of the web server. At shutdown i
 | `SENTRY_TRACES_SAMPLE_RATE` | `0` | The part of the requests, jobs and tasks that make a transaction, from 0 to 1. With 0, `dox_sentry` sends errors and logs only. |
 | `SENTRY_ENABLE_LOGS` | `true` | `false` stops the log lines of Dox. They are then not sent as Sentry logs and not kept as breadcrumbs. |
 
-`SentryConfig.fromEnv()` also has a parameter for each field that has no `.env` key, for example `ignorePaths`, `instruments` and `maxPendingCaptures`. Each parameter has the same default as in the `SentryConfig()` constructor.
+`SentryConfig.fromEnv()` also has a parameter for each field that has no `.env` key, for example `ignorePaths`, `instruments` and `maxPendingErrors`. Each parameter has the same default as in the `SentryConfig()` constructor.
 
 ## On and off
 
@@ -93,7 +93,9 @@ The provider runs `Sentry.init` in each isolate of the web server. At shutdown i
 | `hiddenQueryKeys` | `List<String>` | `UrlMask.defaultHiddenKeys` | The query fields of a URL whose values are sent as `REDACTED`. |
 | `hiddenKeyPrefixes` | `List<String>` | `session:`, `rate_limit:`, `auth:throttle:` | A cache key with one of these parts is sent up to the end of the part, then `REDACTED`. |
 | `maxQueueSize` | `int` | `1000` | The length of the queue of `Sentry.captureException`, `captureEvent` and `captureMessage`, which your own code can call. The SDK drops a capture of these past this number that are in flight, with no sign. The default of the SDK is 30. `dox_sentry` does not use this queue for its own errors. |
-| `maxPendingCaptures` | `int` | `1000` | The most captures that `dox_sentry` sends (errors and transactions) and that are not sent yet in one isolate. Each holds its event in memory. Past the limit a capture is dropped and counted, and one line on stderr tells it, at most once a minute. |
+| `maxPendingErrors` | `int` | `1000` | The most errors that `dox_sentry` sends and that are not sent yet in one isolate. Each holds its event in memory. Past the limit an error is dropped and counted, and one line on stderr tells it, at most once a minute. |
+| `maxPendingTransactions` | `int` | `200` | The same for transactions. They have their own limit, so a flood of transactions never makes an error drop. A transaction can hold many spans, so the number is lower. |
+| `maxPendingBytes` | `int` | `67108864` (64 MiB) | The most bytes of all the captures that wait in one isolate. It is an estimate: the texts of the error and of the spans, and a fixed part for each capture. Past it a capture is dropped and counted. |
 | `scrubber` | `SentryScrubber` | sends all | Your own cleaning of events, transactions, logs and breadcrumbs. Refer to [Your own cleaning](#your-own-cleaning). |
 | `maxBreadcrumbs` | `int` | `100` | The maximum number of breadcrumbs of one request. |
 | `sendTimeout` | `Duration` | 10 seconds | The time limit of one upload to Sentry. |
@@ -138,7 +140,8 @@ A request continues the trace of a `sentry-trace` header, or of a `traceparent` 
 
 - No request body, no cookie, no session data and no header value.
 - No SQL value. The SQL text is sent only for a `SELECT`, `INSERT`, `UPDATE`, `DELETE` or `WITH` statement. Each part of the text must be on a fixed list: names, the quoted names of the query builder, placeholders, numbers (as `?`) and plain operators. Else only the verb of the statement is sent, and `dox.db.query.text_withheld` is true.
-- On SQLite, a double-quoted token can be a text: SQLite reads `"abc"` as a text when no column has that name. So the text is sent only when each double-quoted token stands where the query builder of `dox_orm` writes a name: a table, an alias, a list of columns, the left side of a comparison with a placeholder, `NULL` or a list of values on the right, `"a"."id" = "b"."a_id"`, and so on. Everything else is withheld, for example `WHERE "secret" = email`, `IN ("abc")` or `max("a", b)`. The unqualified `whereColumn('a', 'b')` is withheld. Three places stay open, because a name and a text look the same there: the list after `SELECT`, the list after `ORDER BY` or `GROUP BY`, and the name after `AS`.
+- On SQLite, a double-quoted token can be a text: SQLite reads `"abc"` as a text when no column has that name. So the text is sent only when each double-quoted token stands where the query builder of `dox_orm` writes a name: a table, an alias, a list of columns, the left side of a comparison with a placeholder, `NULL` or a list of values on the right, `"a"."id" = "b"."a_id"`, and so on. Everything else is withheld, for example `WHERE "secret" = email`, `WHERE "secret" = 1`, `IN ("abc")`, `max("a", b)`, `PARTITION BY "x"`, `CAST(? AS "x")`, a quoted function name and `IS DISTINCT FROM "x"`. The unqualified `whereColumn('a', 'b')` is withheld. These places stay open, because the query builder writes the same thing and a name and a text look the same: the left side of a comparison with a placeholder (`WHERE "abc" = @p0`) or with `NULL`, the only argument of `sum`, `avg`, `min`, `max`, `date` or `time`, the list after `SELECT`, the list after `ORDER BY` or `GROUP BY`, and the name after `AS`.
+- A `;` is allowed only at the very end of an SQL text, on each dialect. A text with a second statement (for example `SELECT 1; SET key = hunter2`) is withheld, because only the first word is read.
 - No secret query value in a URL. The values of `hiddenQueryKeys` become `REDACTED`. User info and fragments of a URL are taken out.
 - No secret part of a cache key. A key with one of `hiddenKeyPrefixes` ends in `REDACTED`. A Redis span has no key and no value.
 - No data of a view, a mail (address, subject, body) or a log line (`data`).
@@ -167,7 +170,7 @@ At rate 0.1, the 10 percent of requests that are sampled pay most of the cost. S
 
 - Sentry bills for events, transactions, spans and logs. Each log line of Dox is a Sentry log. Set `SENTRY_ENABLE_LOGS=false` if you do not want them.
 - A request with errors only (rate 0) makes a zone and a small object. The Sentry scope and the trace ID are made only when an error, a tag, a log line or an outgoing call needs them. Each query, cache call and Redis command keeps a small record for the breadcrumbs, at most `maxBreadcrumbs`. Turn a source off with `SentryInstruments` if you do not need it.
-- Each isolate has its own Sentry client. `dox_sentry` sends with the native HTTP client of `dox_http_client`. At most `maxPendingCaptures` captures wait for an upload in an isolate. Its uploads make no span and carry no trace header.
+- Each isolate has its own Sentry client. `dox_sentry` sends with the native HTTP client of `dox_http_client`. The captures that wait for an upload in an isolate have limits (`maxPendingErrors`, `maxPendingTransactions` and `maxPendingBytes`). Its uploads make no span and carry no trace header.
 
 ## Your own data
 
@@ -219,4 +222,6 @@ class AppScrubber extends SentryScrubber {
 SentryConfig sentryConfig = SentryConfig.fromEnv(scrubber: const AppScrubber());
 ```
 
-Each method gets one item and gives back the item to send, or `null` to drop it. The methods are `event` (an error), `transaction`, `log` and `breadcrumb`. The breadcrumbs of the sources of `dox_sentry` and the ones that your code adds are all cleaned.
+Each method gets one item and gives back the item to send, or `null` to drop it. The methods are `event` (an error), `transaction`, `log` and `breadcrumb`. The breadcrumbs of the sources of `dox_sentry` and the ones that your code adds are all cleaned. A breadcrumb that your code adds is cleaned once, when it is added, on a copy.
+
+If `breadcrumb` throws, only that breadcrumb is dropped, and one line on stderr tells it, at most once a minute. If `event`, `transaction` or `log` throws, the item is dropped, because the SDK fails on the safe side.
