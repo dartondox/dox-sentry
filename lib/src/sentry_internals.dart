@@ -95,29 +95,64 @@ class SentryInternals {
 
   /// A copy of [b] that a scrubber can change without a change of the
   /// object of the app: the nested maps and lists of `data` and the fields
-  /// that the SDK does not know are copied too.
+  /// that the SDK does not know are copied too. A cycle, or data that is
+  /// deeper than 32 levels, becomes the text `<cycle>` or `<too deep>`. It
+  /// never throws.
   Breadcrumb copyBreadcrumb(Breadcrumb b) {
-    return Breadcrumb(
-      message: b.message,
-      timestamp: b.timestamp,
-      category: b.category,
-      data: b.data == null ? null : _deep(b.data) as Map<String, dynamic>,
-      level: b.level,
-      type: b.type,
-      unknown: b.unknown == null
-          ? null
-          : _deep(b.unknown) as Map<String, dynamic>,
-    );
+    try {
+      return Breadcrumb(
+        message: b.message,
+        timestamp: b.timestamp,
+        category: b.category,
+        data: b.data == null
+            ? null
+            : _deep(b.data, _Path()) as Map<String, dynamic>,
+        level: b.level,
+        type: b.type,
+        unknown: b.unknown == null
+            ? null
+            : _deep(b.unknown, _Path()) as Map<String, dynamic>,
+      );
+    } catch (_) {
+      // the data can not be copied: the breadcrumb goes without it
+      return Breadcrumb(
+        message: b.message,
+        timestamp: b.timestamp,
+        category: b.category,
+        level: b.level,
+        type: b.type,
+      );
+    }
   }
 
-  static Object? _deep(Object? v) {
-    if (v is Map) {
-      return <String, dynamic>{
-        for (MapEntry<dynamic, dynamic> e in v.entries)
-          '${e.key}': _deep(e.value),
-      };
+  static const int _maxDepth = 32;
+
+  static Object? _deep(Object? v, _Path path) {
+    if (v is! Map && v is! List) return v;
+    if (!path.seen.add(v!)) return '<cycle>';
+    try {
+      if (path.depth >= _maxDepth) return '<too deep>';
+      path.depth++;
+      try {
+        if (v is Map) {
+          return <String, dynamic>{
+            for (MapEntry<dynamic, dynamic> e in v.entries)
+              '${e.key}': _deep(e.value, path),
+          };
+        }
+        return <Object?>[for (Object? e in v as List) _deep(e, path)];
+      } finally {
+        path.depth--;
+      }
+    } finally {
+      path.seen.remove(v);
     }
-    if (v is List) return <Object?>[for (Object? e in v) _deep(e)];
-    return v;
   }
+}
+
+/// the maps and lists that are being copied now (to find a cycle), and how
+/// deep the copy is
+class _Path {
+  final Set<Object> seen = Set<Object>.identity();
+  int depth = 0;
 }

@@ -89,13 +89,17 @@ class TransactionRunner {
     // request builds its data now, for its transaction
     rs.releaseRequest(_runtime.urlMask, keepInfo: tx != null);
     if (tx == null) return;
-    // each capture holds its transaction until the upload ends: a limit
-    // a transaction holds its spans: about their size
+    // each capture holds its transaction until the upload ends: a limit.
+    // The spans were counted when they were made; the fields of the scopes
+    // (user, tags, contexts, extra, fingerprint) and the request are
+    // measured now, once, with the attachments that a transaction sends.
+    Scope shared = _runtime.hub.scope;
     int bytes =
-        (4096 +
-            rs.spanBytes +
-            rs.estimateBytes(_runtime.urlMask, crumbs: false)) *
-        SizeEstimate.factor;
+        SizeEstimate.envelopeFixed +
+        rs.spanBytes +
+        rs.fieldBytes(_runtime.urlMask) +
+        SizeEstimate.scopeFieldBytes(shared) +
+        SizeEstimate.transactionAttachmentBytes(shared);
     if (!_runtime.pending.admit(CaptureKind.transaction, bytes: bytes)) return;
     if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);
     SpanStatus finalStatus =

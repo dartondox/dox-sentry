@@ -165,34 +165,18 @@ class RequestScope {
   @internal
   int spanBytes = 0;
 
-  /// About how many bytes the events of this request will hold: its
-  /// breadcrumbs (the real length of each text; a record that is not built
-  /// yet counts its texts and a fixed part for the data), its tags and
-  /// contexts, and its URL. It runs only when an error is captured or a
+  /// How many bytes the scope fields of this request take in a
+  /// transaction (user, tags, contexts, extra, fingerprint) and its request
+  /// data: the UTF-8 length of their JSON. It runs once, when a sampled
   /// transaction ends. Not for app code.
-  int estimateBytes(UrlMask mask, {bool crumbs = true}) {
+  @internal
+  int fieldBytes(UrlMask mask) {
     int sum = 0;
-    if (crumbs) {
-      for (CrumbRecord r in _crumbs ?? const <CrumbRecord>[]) {
-        Breadcrumb? ready = r.ready;
-        sum += ready != null
-            ? SizeEstimate.crumb(ready)
-            : SizeEstimate.crumbFixed +
-                  SizeEstimate.text(r.message) +
-                  SizeEstimate.text(r.category) +
-                  (r.data == null ? 0 : SizeEstimate.lazyData);
-      }
-    }
     Scope? scope = _scope;
-    if (scope != null) {
-      sum += SizeEstimate.map(scope.tags) + SizeEstimate.map(scope.contexts);
-    }
+    if (scope != null) sum += SizeEstimate.scopeFieldBytes(scope);
     SentryRequest? info = requestInfo(mask);
     if (info != null) {
-      sum +=
-          SizeEstimate.text(info.url) +
-          SizeEstimate.text(info.queryString) +
-          SizeEstimate.text(info.method);
+      sum += SizeEstimate.jsonBytes(info) ?? SizeEstimate.unknownAttachment;
     }
     return sum;
   }
@@ -269,7 +253,13 @@ class RequestScope {
   void keepCrumb(Breadcrumb breadcrumb) {
     // a copy: the object of the app is not changed by the scrubber, and
     // when the app adds the same object again, it is a new breadcrumb
-    Breadcrumb? kept = ScrubGuard.breadcrumb(scrubber, copyCrumb(breadcrumb));
+    Breadcrumb? kept;
+    try {
+      kept = ScrubGuard.breadcrumb(scrubber, copyCrumb(breadcrumb));
+    } catch (_) {
+      // a public add never throws
+      return;
+    }
     if (kept != null) _add(CrumbRecord.ready(kept));
   }
 

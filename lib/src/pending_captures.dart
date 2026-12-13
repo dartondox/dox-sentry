@@ -4,6 +4,16 @@ import 'dart:io';
 /// What a capture is, for its own limit.
 enum CaptureKind { error, transaction }
 
+/// The bytes of one capture that are known only when its event is built.
+/// The capture runs in a zone that holds the ticket; `beforeSend` measures
+/// the event and writes the bytes here; the capture gives them back when it
+/// is done. Not for app code.
+class CaptureTicket {
+  static final Object key = Object();
+
+  int bytes = 0;
+}
+
 /// The captures that are not sent yet. The shutdown waits for them (a
 /// limited time) before it closes Sentry, which closes the HTTP client.
 ///
@@ -61,11 +71,36 @@ class PendingCaptures {
   /// true when one more capture of [kind], of about [bytes] bytes, can
   /// start. Else the drop is counted.
   bool admit(CaptureKind kind, {int bytes = 0}) {
-    bool error = kind == CaptureKind.error;
-    int max = error ? maxErrors : maxTransactions;
-    int maxBytes = error ? maxErrorBytes : maxTransactionBytes;
+    int max = kind == CaptureKind.error ? maxErrors : maxTransactions;
+    int maxBytes = kind == CaptureKind.error
+        ? maxErrorBytes
+        : maxTransactionBytes;
     if (lengthOf(kind) < max && bytesOf(kind) + bytes <= maxBytes) return true;
-    if (error) {
+    _drop(kind);
+    return false;
+  }
+
+  /// Counts [bytes] of the event of [ticket] (its real size, known when it
+  /// is built). False, and a counted drop, when they do not fit.
+  bool reserve(CaptureKind kind, CaptureTicket ticket, int bytes) {
+    int maxBytes = kind == CaptureKind.error
+        ? maxErrorBytes
+        : maxTransactionBytes;
+    if (bytesOf(kind) + bytes > maxBytes) {
+      _drop(kind);
+      return false;
+    }
+    if (kind == CaptureKind.error) {
+      _errorBytes += bytes;
+    } else {
+      _transactionBytes += bytes;
+    }
+    ticket.bytes = bytes;
+    return true;
+  }
+
+  void _drop(CaptureKind kind) {
+    if (kind == CaptureKind.error) {
       droppedErrors++;
     } else {
       droppedTransactions++;
@@ -86,12 +121,16 @@ class PendingCaptures {
       }
       _notTold = 0;
     }
-    return false;
   }
 
   /// remember [capture] of [kind] and [bytes] until it is done; it never
   /// throws here
-  void add(CaptureKind kind, Future<Object?> capture, {int bytes = 0}) {
+  void add(
+    CaptureKind kind,
+    Future<Object?> capture, {
+    int bytes = 0,
+    CaptureTicket? ticket,
+  }) {
     _set.add(capture);
     if (kind == CaptureKind.error) {
       _errors++;
@@ -102,12 +141,13 @@ class PendingCaptures {
     }
     void done() {
       if (!_set.remove(capture)) return;
+      int held = bytes + (ticket?.bytes ?? 0);
       if (kind == CaptureKind.error) {
         _errors--;
-        _errorBytes -= bytes;
+        _errorBytes -= held;
       } else {
         _transactions--;
-        _transactionBytes -= bytes;
+        _transactionBytes -= held;
       }
     }
 

@@ -5,6 +5,7 @@ import 'package:sentry/sentry.dart';
 
 import '../request_scope.dart';
 import '../sentry_host.dart';
+import '../size_estimate.dart';
 import 'instrument.dart';
 import 'span_recorder.dart';
 
@@ -96,7 +97,10 @@ class HttpClientInstrument extends Instrument {
       }
     }
     ISentrySpan? tx = rs.span;
-    if (tx != null) rs.spanBytes += 512 + url.toString().length;
+    if (tx != null) {
+      rs.spanBytes +=
+          SizeEstimate.spanFixed + SizeEstimate.jsonText(url.toString()) + 256;
+    }
     ISentrySpan? child = tx?.startChild(
       'http.client',
       description: '$method ${_host.urlMask.url(url.toString())}',

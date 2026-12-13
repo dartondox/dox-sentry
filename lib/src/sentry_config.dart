@@ -309,18 +309,22 @@ class SentryConfig {
   /// [maxPendingErrors].
   final int maxPendingTransactions;
 
-  /// The most bytes of the errors that wait, in one isolate. It is an
-  /// estimate, not the exact memory: the length of each text of the event
-  /// (the message and the stack of the error, the breadcrumbs that it takes,
-  /// the tags, the contexts and the URL), doubled for the escapes of JSON
-  /// and the copy that is made when the envelope is encoded. Past it an
-  /// error is dropped and counted. The default is 64 MiB.
+  /// The most bytes of the errors that wait, in one isolate. The size is
+  /// measured: when the event of an error is complete (after the processors
+  /// and the scrubber), dox_sentry counts the UTF-8 length of its JSON and
+  /// the bytes of the attachments of the shared scope, and a fixed part for
+  /// the envelope. Past the limit the event is dropped and counted. An
+  /// error that your own code sends with `Sentry.captureException` is not
+  /// counted. The default is 64 MiB.
   final int maxPendingErrorBytes;
 
   /// The same for the transactions that wait. It has its own number, so
-  /// transactions never make an error drop. A span that your own code
-  /// starts is not counted: only the spans of the sources of dox_sentry,
-  /// the tags, the contexts and the URL are. The default is 64 MiB.
+  /// transactions never make an error drop. The scope fields of the
+  /// transaction (user, tags, contexts, extra, fingerprint), its request
+  /// data and the attachments that go with transactions are measured when
+  /// it ends. Its spans are counted when they are made, from the UTF-8
+  /// length of their texts after the JSON escapes; a span that your own
+  /// code starts is not counted. The default is 64 MiB.
   final int maxPendingTransactionBytes;
 
   /// the most breadcrumbs of one request

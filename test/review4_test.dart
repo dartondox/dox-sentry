@@ -53,7 +53,7 @@ PendingCaptures pending({
   warnings: StringBuffer(),
 );
 
-int jsonSize(SentryEvent e) => jsonEncode(e.toJson()).length;
+int jsonSize(SentryEvent e) => utf8.encode(jsonEncode(e.toJson())).length;
 
 Future<void> cleanShared() async {
   await Sentry.configureScope((Scope s) => s.clearBreadcrumbs());
@@ -168,7 +168,9 @@ void main() {
       await p.shutdown();
       expect(
         estimate,
-        greaterThanOrEqualTo(jsonEncode(t.transactions.single.toJson()).length),
+        greaterThanOrEqualTo(
+          utf8.encode(jsonEncode(t.transactions.single.toJson())).length,
+        ),
       );
     });
   });
@@ -224,6 +226,8 @@ void main() {
           StackTrace.current,
         );
       }
+      // the size of an event is counted when the event is built
+      await Future<void>.delayed(const Duration(milliseconds: 80));
       PendingCaptures pc = p.host!.pending;
       expect(pc.droppedErrors, greaterThan(0));
       TransactionRunner runner = TransactionRunner(p.host!);

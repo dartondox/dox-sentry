@@ -4,11 +4,14 @@
 //
 //   dart build cli -t tool/bench.dart -o /tmp/bench && /tmp/bench/bundle/bin/bench rate0
 //
-// Modes: off (the body only), rate0 (errors only), rate01, rate1.
+// Modes: off (the body only), rate0 (no transaction), rate01, rate1, and
+// err0 (rate 0, and one error in each request: its event is measured
+// exactly before it goes).
 // ignore_for_file: avoid_print
 import 'dart:async';
 
 import 'package:dox_sentry/dox_sentry.dart';
+import 'package:dox_sentry/src/error_bridge.dart';
 import 'package:dox_sentry/src/instruments/span_recorder.dart';
 import 'package:dox_sentry/src/transaction_runner.dart';
 import 'package:sentry/sentry.dart';
@@ -36,6 +39,7 @@ Future<void> main(List<String> args) async {
   );
   await provider.setup();
   TransactionRunner runner = TransactionRunner(provider.host!);
+  ErrorBridge errors = ErrorBridge(provider.host!);
   const SpanRecorder recorder = SpanRecorder();
 
   Future<void> one() async {
@@ -57,6 +61,9 @@ Future<void> main(List<String> args) async {
           operation: 'db.sql.query',
           description: 'SELECT orders',
         );
+      }
+      if (mode == 'err0') {
+        errors.capture(StateError('boom'), StackTrace.current);
       }
       runner.end(rs, httpStatus: 200);
     });

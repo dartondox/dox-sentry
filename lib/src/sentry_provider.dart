@@ -21,7 +21,9 @@ import 'request_scope.dart';
 import 'sentry_config.dart';
 import 'sentry_host.dart';
 import 'sentry_http_client.dart';
+import 'pending_captures.dart';
 import 'sentry_scrubber.dart';
+import 'size_estimate.dart';
 import 'transaction_runner.dart';
 import 'url_mask.dart';
 import 'version.dart';
@@ -170,10 +172,32 @@ class SentryProvider extends DoxProvider {
       ),
     );
     o.beforeBreadcrumb = BreadcrumbRouter(scrubber).route;
-    o.beforeSend = (SentryEvent event, Hint hint) => scrubber.event(event);
+    o.beforeSend = (SentryEvent event, Hint hint) async {
+      SentryEvent? cleaned = scrubber.event(event);
+      return cleaned == null ? null : await _count(cleaned, hint);
+    };
     o.beforeSendTransaction = (SentryTransaction transaction, Hint hint) =>
         scrubber.transaction(transaction);
     o.beforeSendLog = LogTraceProcessor(scrubber).apply;
+  }
+
+  /// Counts the real size of the event of a capture of dox_sentry against
+  /// `maxPendingErrorBytes`, when the event is final (after the processors
+  /// and the scrubber). Gives null (the event is dropped) when it does not
+  /// fit. An event that app code sends with `Sentry.captureException` has no
+  /// ticket and is not counted.
+  Future<SentryEvent?> _count(SentryEvent event, Hint hint) async {
+    Object? found = Zone.current[CaptureTicket.key];
+    SentryHost? host = _host;
+    if (found is! CaptureTicket || host == null) return event;
+    int? bytes = await SizeEstimate.eventBytes(
+      event,
+      host.hub.scope.attachments,
+      hint,
+    );
+    // an event that can not be encoded is lost by the SDK too
+    if (bytes == null) return null;
+    return host.pending.reserve(CaptureKind.error, found, bytes) ? event : null;
   }
 
   @override
