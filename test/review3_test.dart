@@ -123,8 +123,13 @@ void main() {
           StackTrace.current,
         );
       }
-      await Future<void>.delayed(const Duration(milliseconds: 30));
       PendingCapturesView v = PendingCapturesView(p);
+      // The size of an event is counted when the event is built, which is
+      // later than the capture and takes longer on a slow machine (CI): wait
+      // until the drops are counted, not for a fixed time.
+      for (int i = 0; i < 100 && v.droppedErrors < 7; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
       expect(v.waiting, inInclusiveRange(1, 3));
       expect(v.droppedErrors, greaterThanOrEqualTo(7));
       expect(v.bytes, lessThanOrEqualTo(40000));
