@@ -34,7 +34,7 @@ class CacheInstrument extends Instrument {
     _recorder.record(
       operation: operation,
       description: key,
-      data: <String, Object>{
+      data: () => <String, Object>{
         'cache.key': key,
         if (e.action == CacheAction.hit || e.action == CacheAction.missed)
           'cache.hit': e.action == CacheAction.hit,

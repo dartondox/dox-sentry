@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dox_core/dox_core.dart';
+import 'package:meta/meta.dart';
 import 'package:sentry/sentry.dart';
 
 import 'error_bridge.dart';
@@ -76,6 +77,7 @@ class SentryProvider extends DoxProvider {
   }
 
   /// the host of this isolate; null when dox_sentry is off
+  @internal
   SentryHost? get host => _host;
 
   @override
@@ -158,7 +160,12 @@ class SentryProvider extends DoxProvider {
       o.httpClient = DoxSentryHttpClient(timeout: config.sendTimeout);
     }
     o.sdk.addPackage('pub:dox_sentry', sentryVersion);
-    o.addEventProcessor(RequestScopeProcessor(UrlMask(config.hiddenQueryKeys)));
+    o.addEventProcessor(
+      RequestScopeProcessor(
+        UrlMask(config.hiddenQueryKeys),
+        config.maxBreadcrumbs,
+      ),
+    );
     o.beforeSendLog = const LogTraceProcessor().apply;
   }
 
@@ -191,10 +198,20 @@ class SentryProvider extends DoxProvider {
     _errors = null;
     _logs = null;
     _hook = null;
+    // the whole shutdown, the wait for captures and the flush of the logs
+    // in `Sentry.close()`, takes at most `shutdownTimeout`
+    Duration limit = config.shutdownTimeout;
+    Stopwatch watch = Stopwatch()..start();
+    Future<void> closing = Future<void>.value();
     try {
-      await host.pending.drain(config.shutdownTimeout);
+      await host.pending.drain(limit);
     } finally {
-      await Sentry.close();
+      closing = Sentry.close();
     }
+    Duration left = limit - watch.elapsed;
+    // a close that is not done by then goes on without us
+    await closing
+        .catchError((Object _) {})
+        .timeout(left.isNegative ? Duration.zero : left, onTimeout: () {});
   }
 }

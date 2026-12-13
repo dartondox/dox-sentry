@@ -4,10 +4,15 @@ import 'package:sentry/sentry.dart';
 
 import '../request_scope.dart';
 
+/// The data of a span. It runs only when the request is sampled, so a
+/// request that is not sampled builds no map.
+typedef SpanData = Map<String, Object> Function();
+
 /// Records one finished call (a query, a cache call, ...) in the request
 /// that runs now: a child span of its transaction when it is sampled, and
 /// a breadcrumb always, so an error of the request shows what led to it.
-/// Outside a request it does nothing.
+/// The breadcrumb is a small record until an event needs it. Outside a
+/// request it does nothing.
 class SpanRecorder {
   const SpanRecorder();
 
@@ -18,13 +23,13 @@ class SpanRecorder {
     required String description,
     Duration elapsed = Duration.zero,
     bool failed = false,
-    Map<String, Object> data = const <String, Object>{},
+    SpanData? data,
   }) {
     RequestScope? rs = RequestScope.current;
     if (rs == null) return;
-    DateTime now = DateTime.now();
     ISentrySpan? parent = rs.span;
     if (parent != null) {
+      DateTime now = DateTime.now();
       // a child that starts before its parent is dropped by the SDK: a
       // call that began before the request (a long one) starts with it
       DateTime start = now.subtract(elapsed);
@@ -34,7 +39,7 @@ class SpanRecorder {
         description: description,
         startTimestamp: start,
       );
-      data.forEach(child.setData);
+      data?.call().forEach(child.setData);
       unawaited(
         child.finish(
           status: failed ? SpanStatus.internalError() : SpanStatus.ok(),
@@ -42,14 +47,10 @@ class SpanRecorder {
         ),
       );
     }
-    rs.addBreadcrumb(
-      Breadcrumb(
-        message: description,
-        category: operation,
-        data: data.isEmpty ? null : data,
-        level: failed ? SentryLevel.error : SentryLevel.info,
-        timestamp: now,
-      ),
+    rs.addCrumb(
+      description,
+      operation,
+      failed ? SentryLevel.error : SentryLevel.info,
     );
   }
 }

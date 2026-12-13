@@ -1,9 +1,47 @@
 import 'dart:async';
+import 'dart:collection';
 
 import 'package:dox_core/dox_core.dart';
 import 'package:sentry/sentry.dart';
 
+import 'sentry_internals.dart';
 import 'url_mask.dart';
+
+/// One field of a context, see [RequestScope.setContext].
+class ContextField {
+  const ContextField(this.name, this.value);
+
+  final String name;
+  final String value;
+}
+
+/// A breadcrumb that waits: a plain record, made into a `Breadcrumb` only
+/// when an event needs it. Not for app code.
+class CrumbRecord {
+  CrumbRecord(this.message, this.category, this.level, this.timestamp)
+    : ready = null;
+
+  CrumbRecord.ready(Breadcrumb this.ready)
+    : message = null,
+      category = null,
+      level = null,
+      timestamp = null;
+
+  final String? message;
+  final String? category;
+  final SentryLevel? level;
+  final DateTime? timestamp;
+  final Breadcrumb? ready;
+
+  Breadcrumb toBreadcrumb() =>
+      ready ??
+      Breadcrumb(
+        message: message,
+        category: category,
+        level: level,
+        timestamp: timestamp,
+      );
+}
 
 /// The Sentry data of ONE request, job run or task run.
 ///
@@ -16,21 +54,69 @@ import 'url_mask.dart';
 /// RequestScope.current?.setTag('plan', 'pro');
 /// ```
 /// It is null outside a request (and when dox_sentry is off).
+///
+/// The `Scope` and the trace ID are made when something needs them (an
+/// event, a tag, an outgoing call, a transaction), not for each request.
+/// The breadcrumbs wait as small records, and the scope does not keep the
+/// `DoxRequest` after the request ended, so a send that is in flight does
+/// not keep the request and its body in memory.
+///
+/// The constructor is not for app code.
 class RequestScope {
-  RequestScope(SentryOptions options, {this.request}) : scope = Scope(options);
+  RequestScope(
+    this._options, {
+    DoxRequest? request,
+    this._incomingTraceId,
+    this.sampled,
+    this._sampleRand,
+    this._name,
+  }) : _request = request,
+       _method = request?.method;
+
+  final SentryOptions _options;
+  final SentryId? _incomingTraceId;
+  final double? _sampleRand;
+  final String? _name;
+  static const SentryInternals _internals = SentryInternals();
+
+  Scope? _scope;
+  SentryId _traceId = const SentryId.empty();
+
+  /// the request; null for a job or a task, and after the request ended
+  DoxRequest? _request;
+  final String? _method;
+  SentryRequest? _requestInfo;
+
+  ListQueue<CrumbRecord>? _crumbs;
 
   /// the Sentry scope of this request
-  final Scope scope;
+  Scope get scope => _scope ??= _build();
+
+  Scope _build() {
+    Scope scope = Scope(_options);
+    String? name = _name;
+    if (name != null) scope.transaction = name;
+    _traceId = _internals.prepare(
+      scope,
+      traceId: _incomingTraceId,
+      sampleRand: _sampleRand,
+      sampled: sampled,
+    );
+    return scope;
+  }
+
+  /// whether the scope was made already
+  bool get hasScope => _scope != null;
 
   /// the trace of this request: the caller's, or a new one
-  SentryId traceId = const SentryId.empty();
-
-  /// the request; null for a job or a task
-  final DoxRequest? request;
+  SentryId get traceId {
+    scope;
+    return _traceId;
+  }
 
   /// The transaction of this request. Null when the request is not
   /// sampled (or the sample rate is 0): no transaction, no child spans.
-  ISentrySpan? get span => scope.span;
+  ISentrySpan? get span => _scope?.span;
 
   set span(ISentrySpan? value) => scope.span = value;
 
@@ -38,7 +124,7 @@ class RequestScope {
   SentryBaggage? baggage;
 
   /// the sample decision of the trace; null when it is not known
-  bool? sampled;
+  final bool? sampled;
 
   /// true when an error was captured in this request
   bool failed = false;
@@ -58,44 +144,60 @@ class RequestScope {
   /// A tag on the events of this request.
   void setTag(String key, String value) => unawaited(scope.setTag(key, value));
 
-  /// The user of this request. Sentry shows it on each event.
+  /// The user of this request. Sentry shows it on each event. It wins over
+  /// a user that was set on the shared scope of the isolate.
   void setUser(SentryUser? user) => unawaited(scope.setUser(user));
 
   /// A breadcrumb on the events of this request.
   void addBreadcrumb(Breadcrumb breadcrumb) =>
-      unawaited(scope.addBreadcrumb(breadcrumb));
+      _add(CrumbRecord.ready(breadcrumb));
 
   /// A context (a block of fields) on the events of this request.
-  void setContext(String key, Map<String, String> value) =>
-      scope.setContexts(key, value);
-}
-
-/// Adds the scope of the request to every event and transaction that is
-/// captured inside the request zone. Not for app code.
-class RequestScopeProcessor implements EventProcessor {
-  RequestScopeProcessor(this._urlMask);
-
-  final UrlMask _urlMask;
-
-  @override
-  FutureOr<SentryEvent?> apply(SentryEvent event, Hint hint) {
-    RequestScope? rs = RequestScope.current;
-    if (rs == null) return event;
-    // the hub scope put its shared (isolate-wide) trace here; a
-    // transaction carries its own trace context, keep it
-    if (event is! SentryTransaction) event.contexts.trace = null;
-    DoxRequest? req = rs.request;
-    if (req != null && event.request == null) event.request = _requestOf(req);
-    return rs.scope.applyToEvent(event, hint).then((SentryEvent? e) {
-      // a transaction is not a place for breadcrumbs
-      if (e is SentryTransaction) e.breadcrumbs = null;
-      return e;
+  void setContext(String key, List<ContextField> fields) {
+    scope.setContexts(key, <String, String>{
+      for (ContextField f in fields) f.name: f.value,
     });
   }
 
-  /// The method and the URL, with the secret values of the query hidden.
-  /// No header, no cookie, no body.
-  SentryRequest _requestOf(DoxRequest req) {
+  /// A breadcrumb as a plain record. Not for app code.
+  void addCrumb(String message, String category, SentryLevel level) =>
+      _add(CrumbRecord(message, category, level, DateTime.now()));
+
+  void _add(CrumbRecord record) {
+    int max = _options.maxBreadcrumbs;
+    if (max <= 0) return;
+    ListQueue<CrumbRecord> crumbs = _crumbs ??= ListQueue<CrumbRecord>();
+    if (crumbs.length >= max) crumbs.removeFirst();
+    crumbs.add(record);
+  }
+
+  /// the breadcrumbs of this request, oldest first
+  List<Breadcrumb> get breadcrumbs => <Breadcrumb>[
+    for (CrumbRecord r in _crumbs ?? const <CrumbRecord>[]) r.toBreadcrumb(),
+  ];
+
+  /// The request data of an event: the method and the URL, with the secret
+  /// values of the query hidden. No header, no cookie, no body. After the
+  /// request ended, only what was built before is left.
+  SentryRequest? requestInfo(UrlMask mask) {
+    SentryRequest? info = _requestInfo;
+    if (info != null) return info;
+    DoxRequest? req = _request;
+    if (req != null) return _requestInfo = _requestOf(req, mask);
+    String? method = _method;
+    return method == null ? null : SentryRequest(method: method);
+  }
+
+  /// Lets go of the `DoxRequest`. With [keepInfo] the request data is built
+  /// first, for the event that is on its way (the transaction).
+  void releaseRequest(UrlMask mask, {required bool keepInfo}) {
+    DoxRequest? req = _request;
+    if (req == null) return;
+    if (keepInfo) _requestInfo ??= _requestOf(req, mask);
+    _request = null;
+  }
+
+  static SentryRequest _requestOf(DoxRequest req, UrlMask mask) {
     String url = req.uri.path;
     try {
       Uri full = req.httpRequest.requestedUri;
@@ -112,8 +214,61 @@ class RequestScopeProcessor implements EventProcessor {
     return SentryRequest(
       method: req.method,
       url: url,
-      queryString: query.isEmpty ? null : _urlMask.query(query),
+      queryString: query.isEmpty ? null : mask.query(query),
     );
+  }
+}
+
+/// Adds the scope of the request to every event and transaction that is
+/// captured inside the request zone. Not for app code.
+///
+/// The Sentry hub applies the shared scope of the isolate first. This
+/// processor then puts the data of the request over it: its breadcrumbs
+/// come after the shared ones, its user and tags win, and its trace is the
+/// trace of the event.
+class RequestScopeProcessor implements EventProcessor {
+  RequestScopeProcessor(this._urlMask, this._maxBreadcrumbs);
+
+  final UrlMask _urlMask;
+  final int _maxBreadcrumbs;
+
+  @override
+  FutureOr<SentryEvent?> apply(SentryEvent event, Hint hint) {
+    RequestScope? rs = RequestScope.current;
+    if (rs == null) return event;
+    bool transaction = event is SentryTransaction;
+    // the hub scope put its shared (isolate-wide) trace here; a
+    // transaction carries its own trace context, keep it
+    if (!transaction) event.contexts.trace = null;
+    event.request ??= rs.requestInfo(_urlMask);
+    Scope scope = rs.scope;
+    // `Scope.applyToEvent` keeps what the event has: take the shared data
+    // away where the request has its own
+    List<Breadcrumb>? shared = event.breadcrumbs;
+    event.breadcrumbs = null;
+    if (scope.user != null) event.user = null;
+    Map<String, String>? tags = event.tags;
+    if (tags != null && scope.tags.isNotEmpty) {
+      event.tags = <String, String>{
+        for (MapEntry<String, String> t in tags.entries)
+          if (!scope.tags.containsKey(t.key)) t.key: t.value,
+      };
+    }
+    return scope.applyToEvent(event, hint).then((SentryEvent? e) {
+      if (e == null) return null;
+      // a transaction is not a place for breadcrumbs
+      e.breadcrumbs = transaction ? null : _merge(shared, rs.breadcrumbs);
+      return e;
+    });
+  }
+
+  /// the shared breadcrumbs, then the ones of the request; at most
+  /// `maxBreadcrumbs`, the newest kept
+  List<Breadcrumb>? _merge(List<Breadcrumb>? shared, List<Breadcrumb> own) {
+    List<Breadcrumb> all = <Breadcrumb>[...?shared, ...own];
+    if (all.isEmpty) return null;
+    int extra = all.length - _maxBreadcrumbs;
+    return extra > 0 ? all.sublist(extra) : all;
   }
 }
 

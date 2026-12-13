@@ -26,6 +26,8 @@ class TestRouter extends Router {
     Route.post('submit', submit);
     Route.post('fail', fail);
     Route.get('logs-boom', logsBoom);
+    Route.get('log/{id}', logId);
+    Route.get('stash', stash);
   }
 
   /// sets its own data, makes 3 child spans, then throws
@@ -35,7 +37,7 @@ class TestRouter extends Router {
     rs.setTag('req', id);
     rs.setUser(SentryUser(id: id));
     rs.addBreadcrumb(Breadcrumb(message: 'crumb $id'));
-    rs.setContext('req', <String, String>{'i': id});
+    rs.setContext('req', <ContextField>[ContextField('i', id)]);
     for (int k = 0; k < 3; k++) {
       ISentrySpan? c = rs.span?.startChild(
         'work',
@@ -75,6 +77,23 @@ class TestRouter extends Router {
   }
 
   String submit(DoxRequest req) => 'posted';
+
+  /// the scope of the last request that came to `/stash`
+  static RequestScope? stashed;
+
+  String stash(DoxRequest req) {
+    stashed = RequestScope.current;
+    return 'stashed';
+  }
+
+  /// writes a log line of its own after a wait
+  Future<String> logId(DoxRequest req, String id) async {
+    RequestScope.current!.setTag('req', id);
+    await pause();
+    Logger.info('log $id');
+    await pause();
+    return id;
+  }
 
   Future<String> fail(DoxRequest req) async {
     await pause();

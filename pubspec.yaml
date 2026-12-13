@@ -24,6 +24,7 @@ dependencies:
   dox_view: ^3.2.3
   http: ^1.2.0
   ioredis: ^3.2.3
+  meta: ^1.15.0
   sentry: ^10.8.0
 
 dev_dependencies:

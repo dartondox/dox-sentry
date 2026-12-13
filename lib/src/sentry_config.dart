@@ -262,8 +262,11 @@ class SentryConfig {
   /// `REDACTED`. Redis spans send no key at all.
   final List<String> hiddenKeyPrefixes;
 
-  /// How many captures can wait for a send. The Sentry SDK drops a capture
-  /// past 30 without a sign; the default here is 1000.
+  /// The length of the queue of the static `Sentry.captureException`,
+  /// `Sentry.captureEvent` and `Sentry.captureMessage` of the SDK. The SDK
+  /// drops a capture of these past 30 that are in flight, with no sign;
+  /// the default here is 1000. The errors that dox_sentry captures itself
+  /// do not use this queue and have no limit.
   final int maxQueueSize;
 
   /// the most breadcrumbs of one request
@@ -272,7 +275,9 @@ class SentryConfig {
   /// the time limit of one upload to Sentry
   final Duration sendTimeout;
 
-  /// How long the shutdown waits for captures that are not sent yet.
+  /// The most time of the whole shutdown: the wait for captures that are
+  /// not sent yet, and the flush of the logs when Sentry closes. What is
+  /// not sent by then is lost.
   final Duration shutdownTimeout;
 
   /// Replaces the upload of the Sentry SDK, eg. in tests, or to send

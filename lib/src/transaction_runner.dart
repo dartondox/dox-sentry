@@ -37,17 +37,18 @@ class TransactionRunner {
     // rate 0: no transaction, also under a sampled caller; the flag of the
     // caller still goes on in the headers of our calls
     bool sampled = rate > 0 && (parent?.sampled ?? rand < rate);
-    RequestScope rs = RequestScope(options, request: request);
-    rs.traceId = _internals.prepare(
-      rs.scope,
-      traceId: parent?.traceId,
-      sampleRand: rate > 0 ? rand : null,
+    // the scope itself is made when something needs it: with rate 0 a
+    // request that has no error and no outgoing call never makes one
+    RequestScope rs = RequestScope(
+      options,
+      request: request,
+      incomingTraceId: parent?.traceId,
       sampled: rate > 0 ? sampled : parent?.sampled,
+      sampleRand: rate > 0 ? rand : null,
+      // an error of a request that is not sampled has this name too
+      name: name,
     );
     rs.baggage = incoming?.baggage;
-    rs.sampled = rate > 0 ? sampled : parent?.sampled;
-    // an error of a request that is not sampled has this name too
-    rs.scope.transaction = name;
     if (!sampled) return rs;
     SentryTransactionContext context = parent == null
         ? SentryTransactionContext(
@@ -79,15 +80,20 @@ class TransactionRunner {
     ISentrySpan? tx = rs.span;
     // the span stays on the scope: an error that is still being built
     // links to it
-    if (tx == null || rs.ended) return;
+    if (rs.ended) return;
     rs.ended = true;
+    // the request is not kept by a send that is still going; a sampled
+    // request builds its data now, for its transaction
+    rs.releaseRequest(_runtime.urlMask, keepInfo: tx != null);
+    if (tx == null) return;
     if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);
-    SpanStatus finalStatus = rs.failed
-        ? SpanStatus.internalError()
-        : status ??
-              (httpStatus == null
-                  ? SpanStatus.ok()
-                  : SpanStatus.fromHttpStatusCode(httpStatus));
+    SpanStatus finalStatus =
+        status ??
+        (rs.failed
+            ? SpanStatus.internalError()
+            : httpStatus == null
+            ? SpanStatus.ok()
+            : SpanStatus.fromHttpStatusCode(httpStatus));
     _runtime.pending.add(tx.finish(status: finalStatus));
   }
 }

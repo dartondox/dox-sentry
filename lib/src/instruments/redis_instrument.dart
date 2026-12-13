@@ -46,7 +46,7 @@ class RedisInstrument extends Instrument {
       operation: 'db.redis',
       description: name,
       elapsed: elapsed,
-      data: <String, Object>{'db.system': 'redis', 'db.operation': name},
+      data: () => <String, Object>{'db.system': 'redis', 'db.operation': name},
     );
   }
 }

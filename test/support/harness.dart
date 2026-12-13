@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:dox_sentry/dox_sentry.dart';
 import 'package:dox_sentry/src/incoming_trace.dart';
 import 'package:dox_sentry/src/sentry_host.dart';
-import 'package:dox_sentry/src/sentry_internals.dart';
 import 'package:dox_sentry/src/transaction_runner.dart';
 import 'package:sentry/sentry.dart';
 
@@ -21,6 +20,7 @@ SentryConfig testConfig(
   bool captureQueryText = true,
   int maxQueueSize = 1000,
   bool propagateTraceparent = true,
+  int maxBreadcrumbs = 100,
 }) {
   return SentryConfig(
     dsn: testDsn,
@@ -33,6 +33,7 @@ SentryConfig testConfig(
     captureQueryText: captureQueryText,
     maxQueueSize: maxQueueSize,
     propagateTraceparent: propagateTraceparent,
+    maxBreadcrumbs: maxBreadcrumbs,
     transport: transport,
   );
 }
@@ -123,9 +124,7 @@ class Harness {
 
   /// A request that is not sampled: a scope with no transaction.
   Future<void> inUnsampled(FutureOr<void> Function() body) async {
-    RequestScope rs = RequestScope(host.options);
-    rs.traceId = const SentryInternals().prepare(rs.scope, sampled: false);
-    rs.sampled = false;
+    RequestScope rs = RequestScope(host.options, sampled: false);
     await rs.run(() async => body());
   }
 

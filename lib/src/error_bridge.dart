@@ -1,5 +1,6 @@
 import 'request_scope.dart';
 import 'sentry_host.dart';
+import 'sentry_internals.dart';
 
 /// Sends an error to Sentry as an issue. It is the listener of
 /// `ExceptionHandler.listen`, and jobs and tasks use it too. The event gets
@@ -10,20 +11,20 @@ class ErrorBridge {
   ErrorBridge(this._host);
 
   final SentryHost _host;
+  static const SentryInternals _internals = SentryInternals();
 
   void onError(Object error, StackTrace stackTrace) {
     capture(error, stackTrace);
   }
 
   /// Captures [error] and marks the request that runs now as failed (its
-  /// transaction gets `internal_error`).
+  /// transaction gets `internal_error`). The capture has no queue limit:
+  /// every error is sent, as long as the memory holds.
   void capture(Object error, StackTrace stackTrace) {
     RequestScope? rs = RequestScope.current;
     if (rs != null) rs.failed = true;
-    // the hub, not `Sentry.captureException`: the static one drops the
-    // captures past `maxQueueSize` that are in flight, with no sign
     _host.pending.add(
-      _host.hub.captureException(error, stackTrace: stackTrace),
+      _internals.captureException(error, stackTrace, rs?.scope),
     );
   }
 }

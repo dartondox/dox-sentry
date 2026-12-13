@@ -2,7 +2,7 @@
 library;
 
 export 'src/key_mask.dart';
-export 'src/request_scope.dart' show RequestScope;
+export 'src/request_scope.dart' show ContextField, RequestScope;
 export 'src/sentry_config.dart';
 export 'src/sentry_http_client.dart';
 export 'src/sentry_provider.dart';

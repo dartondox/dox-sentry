@@ -5,21 +5,27 @@ import 'dart:io';
 
 import 'package:dox_cache/dox_cache.dart';
 import 'package:dox_core/dox_core.dart';
+import 'package:dox_core/testing/dox_test_client.dart';
+import 'package:dox_sentry/dox_sentry.dart';
 import 'package:dox_http_client/dox_http_client.dart';
 import 'package:dox_inertia/dox_inertia.dart';
 import 'package:dox_mailer/dox_mailer.dart';
 import 'package:dox_scheduler/dox_scheduler.dart';
 import 'package:dox_view/dox_view.dart';
 import 'package:ioredis/ioredis.dart';
+import 'package:sentry/sentry.dart';
 import 'package:test/test.dart';
 
+import 'support/app.dart';
 import 'support/harness.dart';
 
 void main() {
   test('every hook keeps the old one and calls it', () async {
     List<String> old = <String>[];
+    List<bool> aroundInZone = <bool>[];
     Future<void> oldAround(DoxRequest r, RequestHandling h) async {
       old.add('around');
+      aroundInZone.add(RequestScope.current != null);
       await h(r);
     }
 
@@ -54,9 +60,15 @@ void main() {
     ) => old.add('listener');
 
     Harness h = await Harness.start();
-    // the old wrapper is still in the slot of DoxRequest.around, and ours
-    // is after it
+    // a real request goes through ours, and ours calls the old wrapper
     expect(DoxRequest.around, isNotNull);
+    expect(identical(DoxRequest.around, oldAround), isFalse);
+    DoxTestClient web = await DoxTestClient.start(
+      AppConfig(appKey: 'k' * 32, routers: <Router>[TestRouter()]),
+    );
+    expect((await web.get('/ok/1')).status, 200);
+    await web.close();
+    expect(aroundInZone, <bool>[true], reason: 'the old wrapper ran, inside');
     RedisConnection.commandListener!(<Object>['GET', 'k'], Duration.zero);
     ViewEngine.renderListener!('v', <String, Object?>{});
     Inertia.renderListener!('i', <String>[]);
@@ -80,7 +92,12 @@ void main() {
     client.close();
     await server.close(force: true);
     await h.stop();
+    expect(
+      h.transport.transactions.map((SentryTransaction x) => x.transaction),
+      contains('GET /ok/{id}'),
+    );
     expect(old.toSet(), <String>{
+      'around',
       'redis',
       'view',
       'inertia',

@@ -148,7 +148,7 @@ class HttpClientInstrument extends Instrument {
         description: description,
         elapsed: elapsed,
         failed: failed,
-        data: _data(method, url, status),
+        data: () => _data(method, url, status),
       );
       return;
     }
@@ -161,13 +161,10 @@ class HttpClientInstrument extends Instrument {
             : SpanStatus.fromHttpStatusCode(status),
       ),
     );
-    rs.addBreadcrumb(
-      Breadcrumb(
-        message: description,
-        category: 'http.client',
-        data: _data(method, url, status),
-        level: failed ? SentryLevel.error : SentryLevel.info,
-      ),
+    rs.addCrumb(
+      '$description ${status ?? 'no response'}',
+      'http.client',
+      failed ? SentryLevel.error : SentryLevel.info,
     );
   }
 

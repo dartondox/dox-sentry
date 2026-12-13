@@ -28,20 +28,46 @@ class IncomingTrace {
     return IncomingTrace(parent, baggage);
   }
 
+  static final RegExp _hex32 = RegExp(r'^[0-9a-f]{32}$');
+  static final RegExp _hex16 = RegExp(r'^[0-9a-f]{16}$');
+  static final RegExp _hex2 = RegExp(r'^[0-9a-f]{2}$');
+  static const String _zeroTrace = '00000000000000000000000000000000';
+  static const String _zeroSpan = '0000000000000000';
+
+  /// true for a trace ID of 32 hex digits and a span ID of 16 hex digits,
+  /// none of them all zeros (the W3C rule, also used for `sentry-trace`)
+  static bool validIds(String trace, String span) =>
+      _hex32.hasMatch(trace) &&
+      _hex16.hasMatch(span) &&
+      trace != _zeroTrace &&
+      span != _zeroSpan;
+
   static SentryTraceHeader? _parent(String? Function(String name) header) {
     try {
       String? s = header('sentry-trace');
       if (s != null && s.isNotEmpty) {
-        return SentryTraceHeader.fromTraceHeader(s);
+        List<String> p = s.split('-');
+        if (p.length >= 2 && validIds(p[0].toLowerCase(), p[1].toLowerCase())) {
+          return SentryTraceHeader.fromTraceHeader(s.toLowerCase());
+        }
       }
     } catch (_) {
       // not valid: try traceparent
     }
     try {
-      String? w = header('traceparent');
+      String? w = header('traceparent')?.trim().toLowerCase();
       if (w == null) return null;
       List<String> p = w.split('-');
-      if (p.length != 4 || p[1].length != 32 || p[2].length != 16) return null;
+      // version 00 has 4 parts; a later version may have more, but never
+      // `ff`
+      if (p.length < 4 ||
+          !_hex2.hasMatch(p[0]) ||
+          p[0] == 'ff' ||
+          (p[0] == '00' && p.length != 4) ||
+          !validIds(p[1], p[2]) ||
+          !_hex2.hasMatch(p[3])) {
+        return null;
+      }
       return SentryTraceHeader(
         SentryId.fromId(p[1]),
         SpanId.fromId(p[2]),

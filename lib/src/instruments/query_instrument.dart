@@ -72,7 +72,7 @@ class QueryInstrument extends Instrument {
       operation: 'db.sql.query',
       description: send ? _cut(sql) : shape.name,
       elapsed: e.time,
-      data: <String, Object>{
+      data: () => <String, Object>{
         'db.system': system,
         if (database != null && database.isNotEmpty) 'db.name': database,
         if (shape.operation != null) 'db.operation': shape.operation!,

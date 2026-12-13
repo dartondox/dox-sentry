@@ -58,7 +58,7 @@ void main() {
     await client.close();
     expect(t.logs, isEmpty);
     expect(
-      t.events.single.breadcrumbs?.where(
+      (t.events.single.breadcrumbs ?? <Breadcrumb>[]).where(
         (Breadcrumb b) => b.message == 'before the error',
       ),
       isEmpty,

@@ -1,3 +1,4 @@
+import 'package:meta/meta.dart';
 import 'package:dox_mailer/dox_mailer.dart'
     show
         Mail,
@@ -30,10 +31,31 @@ class MailInstrument extends Instrument {
   /// the emails that have a span already
   static final Expando<bool> _seen = Expando<bool>('dox_sentry mail');
 
+  /// the hook of `start()` and the hook of `boot()` go into the list of
+  /// `Mail` once for each isolate, not once for each `setup()`: the list
+  /// has no remove
+  static bool _startHooked = false;
+  static bool _bootHooked = false;
+
+  /// how often `Mail` called the hook, for tests
+  @visibleForTesting
+  static int hookCalls = 0;
+
+  /// Forgets that the hooks are in `Mail`, for a test that calls
+  /// `Mail.clearHooks()`.
+  @visibleForTesting
+  static void forgetHooks() {
+    _startHooked = false;
+    _bootHooked = false;
+  }
+
   @override
   void start() {
     _active = this;
-    Mail.onSent(_onSent);
+    if (!_startHooked) {
+      _startHooked = true;
+      Mail.onSent(_onSent);
+    }
     if (!_notificationPut || Notification.sentListener == null) {
       _notificationPut = true;
       NotificationListener? previous = Notification.sentListener;
@@ -46,7 +68,11 @@ class MailInstrument extends Instrument {
   }
 
   @override
-  void boot() => Mail.onSent(_onSent);
+  void boot() {
+    if (_bootHooked) return;
+    _bootHooked = true;
+    Mail.onSent(_onSent);
+  }
 
   @override
   void stop() {
@@ -54,6 +80,7 @@ class MailInstrument extends Instrument {
   }
 
   static void _onSent(SentMessage sent) {
+    hookCalls++;
     if (_active == null || _seen[sent] == true) return;
     _seen[sent] = true;
     _recorder.record(operation: 'mail.send', description: 'mail send');
@@ -70,7 +97,7 @@ class MailInstrument extends Instrument {
       operation: 'notification.send',
       description: '$name via $channelName',
       failed: error != null,
-      data: <String, Object>{
+      data: () => <String, Object>{
         'dox.notification.name': name,
         'dox.notification.channel': channelName,
         if (error != null) 'error.type': '${error.runtimeType}',

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dox_queue/dox_queue.dart';
 import 'package:sentry/sentry.dart';
 
@@ -20,19 +22,48 @@ class JobInstrument extends Instrument {
 
   final _JobTransactions _middleware;
 
+  /// the instrument that runs in this isolate
+  static JobInstrument? _active;
+
   @override
   void start() {
+    _active = this;
     if (!JobMiddleware.global.contains(_middleware)) {
       JobMiddleware.global.add(_middleware);
     }
     QueueEvent.removeListener(QueueEventType.processing, _onProcessing);
     QueueEvent.listen(QueueEventType.processing, _onProcessing);
+    for (QueueEventType type in _endings) {
+      QueueEvent.removeListener(type, _onEnding);
+      QueueEvent.listen(type, _onEnding);
+    }
   }
 
   @override
   void stop() {
+    if (identical(_active, this)) _active = null;
     JobMiddleware.global.remove(_middleware);
     QueueEvent.removeListener(QueueEventType.processing, _onProcessing);
+    for (QueueEventType type in _endings) {
+      QueueEvent.removeListener(type, _onEnding);
+    }
+  }
+
+  /// the events that tell the worker gave up a job
+  static const List<QueueEventType> _endings = <QueueEventType>[
+    QueueEventType.exceptionOccurred,
+    QueueEventType.failed,
+  ];
+
+  /// A job that hits the worker timeout does not end: the worker goes on
+  /// and the job keeps running. Its transaction would stay open and it
+  /// would have no issue. So the transaction ends here with
+  /// `deadline_exceeded`, and the timeout is an issue.
+  static void _onEnding(QueueEvent e) {
+    Object? error = e.error;
+    DoxJob? job = e.job;
+    if (error is! TimeoutException || job == null) return;
+    _active?._middleware.timedOut(job, error, e.stack ?? StackTrace.current);
   }
 
   static void _onProcessing(QueueEvent e) {
@@ -46,6 +77,22 @@ class _JobTransactions extends JobMiddleware {
 
   final TransactionRunner _runner;
   final ErrorBridge _errors;
+
+  /// the run of each job that waits for its end
+  static final Expando<RequestScope> _running = Expando<RequestScope>(
+    'dox_sentry running job',
+  );
+
+  /// the worker gave up the job after its timeout
+  void timedOut(DoxJob job, TimeoutException error, StackTrace stack) {
+    RequestScope? rs = _running[job];
+    _running[job] = null;
+    if (rs == null || rs.ended) return;
+    rs.run(() {
+      _errors.capture(error, stack);
+      _runner.end(rs, status: SpanStatus.deadlineExceeded());
+    });
+  }
 
   /// the `processing` event of each job that a worker runs now
   static final Expando<QueueEvent> info = Expando<QueueEvent>('dox_sentry job');
@@ -62,11 +109,12 @@ class _JobTransactions extends JobMiddleware {
       operation: 'queue.process',
       source: SentryTransactionNameSource.task,
     );
-    rs.setContext('job', <String, String>{
-      'name': name,
-      'queue': queue,
-      'attempt': '$attempt',
-    });
+    rs.setContext('job', <ContextField>[
+      ContextField('name', name),
+      ContextField('queue', queue),
+      ContextField('attempt', '$attempt'),
+    ]);
+    _running[job] = rs;
     return rs.run(() async {
       try {
         await next();
@@ -74,6 +122,7 @@ class _JobTransactions extends JobMiddleware {
         _errors.capture(error, stack);
         rethrow;
       } finally {
+        _running[job] = null;
         ISentrySpan? span = rs.span;
         if (span != null) {
           span.setData('messaging.system', 'dox_queue');

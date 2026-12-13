@@ -1,4 +1,5 @@
 // One test per source of child spans and breadcrumbs.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +12,7 @@ import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_queue/dox_queue.dart';
 import 'package:dox_sentry/dox_sentry.dart';
 import 'package:dox_scheduler/dox_scheduler.dart';
+import 'package:dox_sentry/src/instruments/mail_instrument.dart';
 import 'package:dox_view/dox_view.dart';
 import 'package:ioredis/ioredis.dart';
 import 'package:sentry/sentry.dart';
@@ -48,6 +50,15 @@ class FailingJob extends DoxJob {
     await Future<void>.delayed(const Duration(milliseconds: 1));
     throw StateError('job broke');
   }
+}
+
+class HangingJob extends DoxJob {
+  HangingJob(this._wait);
+
+  final Future<void> _wait;
+
+  @override
+  Future<void> handle() => _wait;
 }
 
 class Welcome extends Notification {
@@ -206,6 +217,7 @@ void main() {
 
   test('mail: a span per email, no address; notifications by class', () async {
     Mail.clearHooks();
+    MailInstrument.forgetHooks();
     Notification.sentListener = null;
     Harness h = await Harness.start();
     Mailer mailer = Mailer('array', ArrayTransport());
@@ -240,6 +252,29 @@ void main() {
     expect(tx.spans[2].status, SpanStatus.internalError());
     expect(dump(tx.toJson()), isNot(contains('secret')));
     expect(dump(e.toJson()), isNot(contains('secret')));
+  });
+
+  test('the hooks of Mail do not grow with each setup', () async {
+    Mail.clearHooks();
+    MailInstrument.forgetHooks();
+    for (int i = 0; i < 5; i++) {
+      Harness h = await Harness.start();
+      await h.stop();
+    }
+    Harness h = await Harness.start();
+    MailInstrument.hookCalls = 0;
+    await Mailer('array', ArrayTransport()).send(
+      Message(
+        from: Address('from@example.com'),
+        to: <Address>[Address('to@example.com')],
+        subject: 's',
+        text: 't',
+      ),
+    );
+    await h.stop();
+    // one from start() and one from boot(), not one for each setup
+    expect(MailInstrument.hookCalls, lessThanOrEqualTo(2));
+    expect(MailInstrument.hookCalls, greaterThan(0));
   });
 
   group('http client', () {
@@ -401,6 +436,30 @@ void main() {
       expect((e.contexts['job'] as Map<String, Object?>)['name'], 'FailingJob');
       SentryTransaction tx = h.transport.transactions.single;
       expect(tx.contexts.trace!.status, SpanStatus.internalError());
+      expect(e.contexts.trace!.traceId, tx.contexts.trace!.traceId);
+    });
+
+    test('a job that hits the worker timeout ends and is an issue', () async {
+      Harness h = await Harness.start();
+      Completer<void> hang = Completer<void>();
+      HangingJob job = HangingJob(hang.future);
+      Future<void> run = job.dispatchSync();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // what the worker does when `run.timeout(...)` fires
+      await QueueEvent(
+        QueueEventType.exceptionOccurred,
+        job: job,
+        name: 'hanging-job',
+        error: TimeoutException('job timed out', const Duration(seconds: 1)),
+      ).fire();
+      // the job runs on, the transaction is finished already
+      hang.complete();
+      await run;
+      await h.stop();
+      SentryTransaction tx = h.transport.transactions.single;
+      expect(tx.contexts.trace!.status, SpanStatus.deadlineExceeded());
+      SentryEvent e = h.transport.events.single;
+      expect('${e.throwable}', contains('job timed out'));
       expect(e.contexts.trace!.traceId, tx.contexts.trace!.traceId);
     });
 

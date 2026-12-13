@@ -55,7 +55,7 @@ class ScheduleInstrument extends Instrument {
       operation: 'schedule.run',
       source: SentryTransactionNameSource.task,
     );
-    rs.setContext('task', <String, String>{'name': task.name});
+    rs.setContext('task', <ContextField>[ContextField('name', task.name)]);
     return rs.run(() async {
       TaskOutcome? outcome;
       try {

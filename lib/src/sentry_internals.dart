@@ -8,10 +8,13 @@
 // - `PropagationContext.traceId` (the setter and the getter)
 // - `PropagationContext.sampleRand` (the setter)
 // - `PropagationContext.applySamplingDecision()`
+// - `Sentry.currentHub`, to capture an error on the real hub. `HubAdapter`
+//   sends through the static `Sentry.captureException`, which drops every
+//   capture past `maxQueueSize` that is in flight, with no sign.
 //
-// (The spike also used `Sentry.currentHub`, `Hub.scope`, `Scope.clone` and
-// `PropagationContext.baggage`. They are gone: `HubAdapter` is public, and
-// dox_sentry keeps its own baggage.)
+// (The spike also used `Hub.scope`, `Scope.clone` and
+// `PropagationContext.baggage`. They are gone: `HubAdapter().scope` is
+// public, and dox_sentry keeps its own baggage.)
 //
 // Why they are needed: the hub keeps ONE PropagationContext per isolate.
 // `startTransactionWithContext` copies the trace ID and the `sampleRand`
@@ -63,5 +66,28 @@ class SentryInternals {
     } finally {
       hubScope.propagationContext = saved;
     }
+  }
+
+  /// Captures [error] on the real hub, not through `HubAdapter`: that one
+  /// goes through the static task queue of the SDK, which drops a capture
+  /// past `maxQueueSize` that is in flight. The capture runs with the trace
+  /// and the transaction of [request]: the event and the envelope header
+  /// both say the trace of the request, not the one of the isolate.
+  Future<SentryId> captureException(
+    Object error,
+    StackTrace stackTrace,
+    Scope? request,
+  ) {
+    return Sentry.currentHub.captureException(
+      error,
+      stackTrace: stackTrace,
+      withScope: request == null
+          ? null
+          : (Scope scope) {
+              // `scope` is a copy of the shared scope, only for this call
+              scope.span = request.span;
+              scope.propagationContext = request.propagationContext;
+            },
+    );
   }
 }
