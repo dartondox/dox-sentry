@@ -119,6 +119,73 @@ void main() {
     }
   });
 
+  test('a second statement after a `;` is withheld, on each dialect', () {
+    expect(clean(r'SELECT 1; SET app.api_key = sk_live_abc'), isNull);
+    expect(clean('SELECT 1; PRAGMA key = hunter2', lite), isNull);
+    expect(clean('SELECT 1; SET PASSWORD = hunter2', my), isNull);
+    expect(clean('SELECT 1;; SELECT 2'), isNull);
+    expect(clean('SELECT 1 ;  SELECT 2'), isNull);
+    // a `;` at the very end is fine, also with white space after it
+    expect(clean('SELECT 1;'), 'SELECT ?;');
+    expect(clean('SELECT 1; \n\t', my), 'SELECT ?; \n\t');
+    expect(clean('SELECT 1', lite), 'SELECT ?');
+  });
+
+  test('SQLite: IS DISTINCT FROM is an operator, not a table position', () {
+    for (String sql in <String>[
+      'SELECT * FROM t WHERE a IS DISTINCT FROM "hunter2"',
+      'SELECT * FROM t WHERE a IS NOT DISTINCT FROM "hunter2"',
+      'SELECT "hunter2", 1 IS DISTINCT FROM 2',
+      'SELECT "hunter2" WHERE a IS DISTINCT FROM b',
+    ]) {
+      expect(clean(sql, lite), isNull, reason: sql);
+    }
+    expect(
+      clean('SELECT DISTINCT "a" FROM "t" WHERE "x" = @x', lite),
+      isNotNull,
+    );
+  });
+
+  test('SQLite: places that the query builder never writes are withheld', () {
+    for (String sql in <String>[
+      'SELECT * FROM t WHERE "hunter2" = 1',
+      'SELECT * FROM t WHERE ("hunter2" = 1)',
+      'SELECT * FROM t GROUP BY a HAVING "hunter2" = 1',
+      'SELECT * FROM t WHERE "sk_live" = "sk_live"',
+      'SELECT * FROM t WHERE "a"."b" = x."hunter2"',
+      'UPDATE "t" SET "k" = "k"',
+      'UPDATE "t" SET "k" = "sk_live" + @n',
+      'SELECT * FROM "json_each"("hunter2")',
+      'SELECT * FROM t ORDER BY "coalesce"("a", "hunter2")',
+      'SELECT * FROM t WINDOW w AS (PARTITION BY "hunter2")',
+      'SELECT * FROM t ORDER BY a, "x" OVER (PARTITION BY "hunter2")',
+      'SELECT CAST(@a AS "hunter2")',
+      'SELECT ("x", 1 FROM t)',
+    ]) {
+      expect(clean(sql, lite), isNull, reason: sql);
+    }
+    // the self-compare of an increment of the builder stays
+    expect(
+      clean('UPDATE "t" SET "age" = "age" + @age_p1 WHERE "id" = @id_p0', lite),
+      isNotNull,
+    );
+  });
+
+  test('SQLite: the known limits send the text, as the builder does', () {
+    // each of these is also what the query builder writes
+    for (String sql in <String>[
+      'SELECT * FROM t WHERE "hunter2" = @p0',
+      'SELECT * FROM t WHERE "hunter2" IS NULL',
+      'SELECT sum("hunter2") FROM t',
+      'SELECT * FROM t WHERE "a" = date("hunter2")',
+      'SELECT "hunter2" FROM t',
+      'SELECT * FROM t ORDER BY "hunter2"',
+      'SELECT a as "hunter2" FROM t',
+    ]) {
+      expect(clean(sql, lite), isNotNull, reason: sql);
+    }
+  });
+
   test('SQLite: the names of the query builder stay visible', () {
     for (String sql in <String>[
       'SELECT "id","users"."email" as "mail" FROM "users" WHERE "name" like @name_p0 LIMIT @dox_limit',

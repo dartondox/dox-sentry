@@ -142,7 +142,7 @@ class SqlText {
         b.write(sql.substring(copied, start));
         b.write('?');
         copied = i;
-        lite?.other();
+        lite?.number();
       } else if (c == 0x22) {
         // "name": Postgres and SQLite
         if (dialect != SqlDialect.postgres && dialect != SqlDialect.sqlite) {
@@ -202,6 +202,14 @@ class SqlText {
         return null;
       } else if (c < 0x80 && _punct[c] == 1) {
         i++;
+        // a `;` may only end the text: a second statement (eg. `SET key =
+        // hunter2`) is not read by the check of the first word
+        if (c == 0x3B) {
+          while (i < n && _space(sql.codeUnitAt(i))) {
+            i++;
+          }
+          if (i < n) return null;
+        }
         lite?.punct(c);
       } else {
         return null;
@@ -295,12 +303,18 @@ class _SqliteNames {
   void other({bool name = false}) =>
       _t.add(_Tok(name ? _word : _val, name ? '`' : '#'));
 
-  void punct(int c) => _t.add(_Tok(_punct, String.fromCharCode(c)));
+  void number() => _t.add(const _Tok(_num, '#'));
+
+  void punct(int c) => _t.add(
+    // `?` is a placeholder of the number of a value
+    c == 0x3F ? const _Tok(_val, '#') : _Tok(_punct, String.fromCharCode(c)),
+  );
 
   static const int _word = 0;
   static const int _dq = 1;
   static const int _val = 2;
   static const int _punct = 3;
+  static const int _num = 4;
 
   static const Set<String> _before = <String>{
     'where',
@@ -352,15 +366,20 @@ class _SqliteNames {
       _Frame f = frames.last;
       if (t.kind == _word) {
         String w = t.text;
-        if (w == 'from') f.needFrom = false;
+        // `IS DISTINCT FROM` is an operator, not the FROM clause
+        bool clause = !(w == 'from' && _is(i - 1, _word, 'distinct'));
+        if (w == 'from' && clause) f.needFrom = false;
         if ((w == 'union' || w == 'intersect' || w == 'except') && f.needFrom) {
           return false;
         }
-        if (w == 'select' ||
-            w == 'from' ||
+        if (w == 'by') {
+          bool listBy =
+              _is(i - 1, _word, 'order') || _is(i - 1, _word, 'group');
+          f.last = listBy ? 'by' : 'other by';
+        } else if (w == 'select' ||
+            (w == 'from' && clause) ||
             w == 'where' ||
             w == 'set' ||
-            w == 'by' ||
             w == 'having' ||
             w == 'returning' ||
             w == 'on' ||
@@ -395,7 +414,9 @@ class _SqliteNames {
     if (p.kind == _dq) return 'cols';
     if (p.kind == _word) {
       if (p.text == 'conflict') return 'cols';
-      if (_calls.contains(p.text) || p.text == 'count') return 'call:${p.text}';
+      if (_calls.contains(p.text) || p.text == 'count' || p.text == 'cast') {
+        return 'call:${p.text}';
+      }
       if (p.text == 'in' ||
           p.text == 'values' ||
           p.text == 'any' ||
@@ -445,15 +466,28 @@ class _SqliteNames {
     bool nextPunct(String c) =>
         next != null && next.kind == _punct && next.text == c;
 
-    // an alias, a table
-    if (prevWord(const <String>{'as'})) return true;
-    if (prevWord(_tables)) return true;
+    // a word in front of the name can only be `excluded` (the upsert)
+    if (start != s && _t[start].text != 'excluded') return false;
+    // a quoted function name, `"json_each"("x")`; only the table of an
+    // INSERT has a `(` after it
+    if (nextPunct('(') && !prevWord(const <String>{'into', 'table'})) {
+      return false;
+    }
+    bool isDistinctFrom =
+        prevWord(const <String>{'from'}) &&
+        start >= 2 &&
+        _is(start - 2, _word, 'distinct');
+    // an alias (not the type of a CAST), a table
+    if (prevWord(const <String>{'as'}) && !f.kind.startsWith('call:')) {
+      return true;
+    }
+    if (prevWord(_tables) && !isDistinctFrom) return true;
     if (prevPunct(',') && f.last == 'from') return true;
     // the only argument of a call
     if (f.kind.startsWith('call:') &&
+        _calls.contains(f.kind.substring(5)) &&
         prevPunct('(') &&
-        nextPunct(')') &&
-        f.kind != 'call:count') {
+        nextPunct(')')) {
       return true;
     }
     // a list of columns
@@ -476,7 +510,9 @@ class _SqliteNames {
       return true;
     }
     // ORDER BY, GROUP BY
-    if ((prevWord(const <String>{'by'}) ||
+    if (((prevWord(const <String>{'by'}) &&
+                (_is(start - 2, _word, 'order') ||
+                    _is(start - 2, _word, 'group'))) ||
             (prevPunct(',') && f.last == 'by')) &&
         !_isOpTok(next ?? _Tok(_val, '#'))) {
       return true;
@@ -498,8 +534,13 @@ class _SqliteNames {
       if (qualified && leftQualified) return true;
       // `excluded."col"` (the upsert of the builder)
       if (_t[start].kind == _word && _t[start].text == 'excluded') return true;
-      // `"age" = "age" + @n`
-      return !qualified && _t[lEnd].text == _t[s].text && lStart == lEnd;
+      // `SET "age" = "age" + @n`
+      return !qualified &&
+          f.last == 'set' &&
+          _t[lEnd].text == _t[s].text &&
+          lStart == lEnd &&
+          (_is(after, _punct, '+') || _is(after, _punct, '-')) &&
+          _is(after + 1, _val);
     }
     // the left side of a comparison
     bool leftSide =
@@ -548,6 +589,7 @@ class _SqliteNames {
     }
     if (j >= _t.length) return false;
     _Tok r = _t[j];
+    // a placeholder, or a name (which checks itself); never a number
     if (r.kind == _val || r.kind == _dq) return true;
     if (r.kind == _word) {
       if (r.text == 'null') return true;
