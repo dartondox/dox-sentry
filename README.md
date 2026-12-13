@@ -1,3 +1,174 @@
 # dox_sentry
 
-Sentry errors, logs and traces for Dox apps. Work in progress.
+Sentry errors, logs, breadcrumbs and traces for [Dox](https://dartondox.dev) apps. `dox_sentry` is built on the official [`sentry`](https://pub.dev/packages/sentry) package. Sentry keeps the protocol. `dox_sentry` is the glue between Dox and Sentry.
+
+You set one key, `SENTRY_DSN`. Then:
+
+- Each error that Dox reports is a Sentry issue, with the data of its request.
+- Each log line of Dox is a Sentry log and a breadcrumb.
+- Each request, job run and task run can be a transaction, with spans for queries, cache calls, Redis commands, HTTP calls, renders and emails.
+- A trace continues across services. It uses `sentry-trace`, `baggage` and `traceparent`.
+
+## Why
+
+An OpenTelemetry trace does not make a Sentry issue. Use [`dox_otel`](https://pub.dev/packages/dox_otel) to send traces to Grafana, Datadog or Honeycomb. Use `dox_sentry` to get issues, logs and traces in Sentry.
+
+The `sentry` package keeps one scope for each isolate, but an isolate serves many requests at the same time. Without care, the tags, user and breadcrumbs of one request land on the error of another request. `dox_sentry` gives each request its own scope. A test of 200 requests at the same time guards this.
+
+## Install
+
+```bash
+dart pub add dox_sentry
+```
+
+`dox_sentry` is off until you set a DSN. Thus the steps below change nothing in the app before that.
+
+Add a config file, `lib/config/sentry.dart`. `SentryConfig.fromEnv()` reads the `.env` keys of the table below.
+
+```dart
+import 'package:dox_sentry/dox_sentry.dart';
+
+SentryConfig sentryConfig = SentryConfig.fromEnv(
+  ignorePaths: <String>['/health'],
+);
+```
+
+Add a provider in `lib/`. Dox finds it. Run `dart run build_runner build` after you add it.
+
+```dart
+import 'package:dox_sentry/dox_sentry.dart';
+import 'package:my_app/config/sentry.dart';
+
+class AppSentryProvider extends SentryProvider {
+  AppSentryProvider() : super(sentryConfig);
+}
+```
+
+Set the keys in `.env`:
+
+```bash
+SENTRY_DSN=https://key@o0.ingest.sentry.io/0
+SENTRY_ENVIRONMENT=production
+SENTRY_RELEASE=my-app@1.0.0
+SENTRY_TRACES_SAMPLE_RATE=0.1
+```
+
+The provider runs `Sentry.init` in each isolate of the web server. At shutdown it sends what waits, for a maximum of 5 seconds, and closes Sentry.
+
+### The `.env` keys
+
+`SentryConfig.fromEnv()` reads these keys. A key that is not set, or is empty, gives the default. A value that is not valid writes one line to stderr, and `dox_sentry` uses the default.
+
+| Key | Default | What it does |
+| --- | --- | --- |
+| `SENTRY_DSN` | not set | The DSN of the Sentry project. Without a DSN, `dox_sentry` is off. |
+| `SENTRY_ENABLED` | `true` | `false` turns `dox_sentry` off, also with a DSN. |
+| `SENTRY_ENVIRONMENT` | `APP_ENV` | The Sentry `environment`. |
+| `SENTRY_RELEASE` | not set | The Sentry `release`. |
+| `SENTRY_TRACES_SAMPLE_RATE` | `0` | The part of the requests, jobs and tasks that make a transaction, from 0 to 1. With 0, `dox_sentry` sends errors and logs only. |
+| `SENTRY_ENABLE_LOGS` | `true` | `false` stops the log lines of Dox. They are then not sent as Sentry logs and not kept as breadcrumbs. |
+
+`SentryConfig.fromEnv()` also has a parameter for each field that has no `.env` key, for example `ignorePaths`, `instruments` and `maxQueueSize`. Each parameter has the same default as in the `SentryConfig()` constructor.
+
+## On and off
+
+`dox_sentry` is active only when a DSN is set and `enabled` is true. Else it adds nothing to the app: no hook, no listener, no zone, no timer. Sentry does not start.
+
+## Config
+
+| Field | Type | Default | What it does |
+| --- | --- | --- | --- |
+| `dsn` | `String?` | `null` | The DSN. |
+| `enabled` | `bool` | `true` | `false` turns `dox_sentry` off. |
+| `environment` | `String?` | `APP_ENV` | The Sentry `environment`. |
+| `release` | `String?` | `null` | The Sentry `release`. |
+| `tracesSampleRate` | `double` | `0` | The part of the runs that make a transaction, from 0 to 1. A caller that is sampled does not change a rate of 0. |
+| `enableLogs` | `bool` | `true` | Sends the log lines of Dox as Sentry logs and breadcrumbs. |
+| `sendDefaultPii` | `bool` | `false` | The switch of Sentry for IP addresses and user data. |
+| `debug` | `bool` | `false` | The debug log of the Sentry SDK. |
+| `propagateTraceparent` | `bool` | `true` | Sends `traceparent` with `sentry-trace` and `baggage` on calls of `dox_http_client`. |
+| `ignorePaths` | `List<String>` | none | Requests to these paths, and to the paths below them, get no scope and no transaction. |
+| `instruments` | `SentryInstruments` | all on | The sources of data. |
+| `captureQueryText` | `bool` | `true` | Sends the SQL text of each query, if the text is safe. Refer to [What is never sent](#what-is-never-sent). |
+| `hiddenQueryKeys` | `List<String>` | `UrlMask.defaultHiddenKeys` | The query fields of a URL whose values are sent as `REDACTED`. |
+| `hiddenKeyPrefixes` | `List<String>` | `session:`, `rate_limit:`, `auth:throttle:` | A cache key with one of these parts is sent up to the end of the part, then `REDACTED`. |
+| `maxQueueSize` | `int` | `1000` | The number of captures that can wait for a send. The Sentry SDK drops a capture past 30, with no sign. |
+| `maxBreadcrumbs` | `int` | `100` | The maximum number of breadcrumbs of one request. |
+| `sendTimeout` | `Duration` | 10 seconds | The time limit of one upload to Sentry. |
+| `shutdownTimeout` | `Duration` | 5 seconds | The time that the shutdown waits for captures that are not sent. |
+| `transport` | `Transport?` | `null` | Replaces the upload of the SDK, for example in tests. |
+
+### `SentryInstruments`
+
+Each field turns one source on or off. All are `bool`, and the default of each is `true`.
+
+| Field | What it turns on |
+| --- | --- |
+| `requests` | The scope, the trace and the transaction of each request. If it is off, the other sources have no request to use. |
+| `errors` | An issue for each error that Dox reports. |
+| `queries` | A span and a breadcrumb for each SQL query of `dox_orm`. |
+| `cache` | A span and a breadcrumb for each call of `dox_cache`. |
+| `redis` | A span and a breadcrumb for each Redis command of `ioredis`. |
+| `httpClient` | A span and a breadcrumb for each request of `dox_http_client`, and the trace headers on it. |
+| `jobs` | A transaction for each job run of `dox_queue`, and its errors. |
+| `schedule` | A transaction for each task run of `dox_scheduler`, and its errors. |
+| `views` | A span and a breadcrumb for each render of `dox_view` and `dox_inertia`. |
+| `mail` | A span and a breadcrumb for each email and notification of `dox_mailer`. |
+
+## What is sent
+
+| Source | What Sentry gets |
+| --- | --- |
+| An error | An issue with the exception type, the message and the stack trace. It has the method, the URL (secret query values hidden), the tags, the user, the breadcrumbs and the trace of its request. |
+| A log line | A Sentry log with the level, the message, the tag (`dox.tag`) and the trace of its request. It is also a breadcrumb. Lines with the tag `error` are skipped, because the issue has them. |
+| A request | A transaction named `{method} /{route pattern}`, for example `GET /users/{id}`. It has the status that was sent. An error makes it `internal_error`. |
+| A query | A span `db.sql.query` with the SQL text (numbers as `?`), the table and the time. |
+| A cache call | A span `cache.get`, `cache.put`, `cache.remove` or `cache.flush`, named after the key. |
+| A Redis command | A span `db.redis` named after the command. |
+| An outgoing request | A span `http.client` with the method, the URL and the status. |
+| A render | A span `view.render` named after the template or the component. |
+| An email | A span `mail.send`. A notification is a span `notification.send` with the class names. |
+| A job or a task | A transaction of its own, with its queries below it. A job or a task that throws is also an issue. |
+
+A request continues the trace of a `sentry-trace` header, or of a `traceparent` header if there is no `sentry-trace`. A call of `dox_http_client` sends `sentry-trace`, `baggage` and `traceparent`.
+
+## What is never sent
+
+- No request body, no cookie, no session data and no header value.
+- No SQL value. The SQL text is sent only for a `SELECT`, `INSERT`, `UPDATE`, `DELETE` or `WITH` statement. Each part of the text must be on a fixed list: names, the quoted names of the query builder, placeholders, numbers (as `?`) and plain operators. Else only the verb of the statement is sent, and `dox.db.query.text_withheld` is true.
+- No secret query value in a URL. The values of `hiddenQueryKeys` become `REDACTED`. User info and fragments of a URL are taken out.
+- No secret part of a cache key. A key with one of `hiddenKeyPrefixes` ends in `REDACTED`. A Redis span has no key and no value.
+- No data of a view, a mail (address, subject, body) or a log line (`data`).
+- No IP address and no user data, unless you set `sendDefaultPii`.
+
+The message of an exception is sent. Sentry shows it, and it is the main use of an issue. The text of a database error can contain the values of a row. If this is a risk for your app, do not put values in the messages of your errors.
+
+## Sampling
+
+With the default rate of 0, `dox_sentry` sends errors and logs, and no transaction. This costs almost nothing.
+
+A transaction costs time and memory for each request. A sampled request costs approximately 40 microseconds more, and a request that is not sampled costs approximately 6 microseconds more, on a laptop in a test of one request at a time. For a busy app, set `SENTRY_TRACES_SAMPLE_RATE` to a value from 0.01 to 0.1. Measure your own app.
+
+`dox_sentry` decides the sampling before Sentry builds a transaction. A request that is not sampled builds no tracer. A caller that sends `sentry-trace` or `traceparent` with the sampled flag keeps its decision, if the rate is more than 0.
+
+## Cost
+
+- Sentry bills for events, transactions, spans and logs. Each log line of Dox is a Sentry log. Set `SENTRY_ENABLE_LOGS=false` if you do not want them.
+- A request with errors only (rate 0) makes a scope and a trace ID. Each query, cache call and Redis command also makes a breadcrumb. Turn a source off with `SentryInstruments` if you do not need it.
+- Each isolate has its own Sentry client and its own upload queue. `dox_sentry` sends with the native HTTP client of `dox_http_client`. Its uploads make no span and carry no trace header.
+
+## Your own data
+
+In a request, use `RequestScope.current` to add data to the events of that request only:
+
+```dart
+RequestScope.current?.setTag('plan', 'pro');
+RequestScope.current?.setUser(SentryUser(id: '42'));
+RequestScope.current?.addBreadcrumb(Breadcrumb(message: 'coupon applied'));
+```
+
+Do not use `Sentry.configureScope` for data of one request. The scope of Sentry is shared by all requests of an isolate.
+
+## A change in the `sentry` package
+
+`dox_sentry` uses a small number of members that the `sentry` package marks as internal. They are all in `lib/src/sentry_internals.dart`. A test of 200 requests at the same time and a weekly CI job with the newest `sentry` show early when a new version of `sentry` breaks one of them.

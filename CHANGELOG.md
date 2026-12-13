@@ -1,0 +1,17 @@
+## 0.0.1
+
+First version.
+
+- New: `SentryProvider` and `SentryConfig`. `dox_sentry` sends the errors, logs, breadcrumbs and traces of a Dox app to Sentry. It is built on the `sentry` package, version 10.8.0 or later in 10.x.
+- New: `dox_sentry` is off when there is no DSN or `SENTRY_ENABLED` is `false`. Then it adds no hook, no listener, no zone and no timer, and Sentry does not start.
+- New: `SentryConfig.fromEnv()` reads `SENTRY_DSN`, `SENTRY_ENABLED`, `SENTRY_ENVIRONMENT` (default `APP_ENV`), `SENTRY_RELEASE`, `SENTRY_TRACES_SAMPLE_RATE` and `SENTRY_ENABLE_LOGS`. It has a parameter for each other field.
+- New: each request has a Sentry scope of its own in a zone (`RequestScope`). An event gets the tags, user, breadcrumbs and trace of its request only. A test with 200 requests at the same time guards this.
+- New: each error that Dox reports is a Sentry issue, with the method and the URL of its request. No body, cookie, session or header is sent.
+- New: each log line of Dox is a Sentry log and a breadcrumb. The levels are mapped. Lines with the tag `error` are skipped. `SENTRY_ENABLE_LOGS=false` turns this off.
+- New: a transaction for each request, named by the route pattern, with the status that was sent. An error makes it `internal_error`. The default `tracesSampleRate` is 0: errors and logs are sent, and no transaction. `dox_sentry` decides the sampling before Sentry builds a transaction.
+- New: a span and a breadcrumb for each SQL query, cache call, Redis command, outgoing HTTP request, render, email and notification. A transaction for each job run of `dox_queue` and each task run of `dox_scheduler`, with their errors. `SentryInstruments` turns each source on or off.
+- New: a request continues the trace of `sentry-trace` or `traceparent`. A call of `dox_http_client` sends `sentry-trace`, `baggage` and `traceparent`. Needs `dox_http_client` 0.0.8.
+- New: the uploads use `DoxSentryHttpClient`, the native client of `dox_http_client`, in the root zone. The uploads make no span, no breadcrumb and carry no trace header.
+- New: `maxQueueSize` is 1000 by default. The Sentry SDK drops a capture past 30 with no sign.
+- New: secrets stay in the app. The SQL text is sent only for a `SELECT`, `INSERT`, `UPDATE`, `DELETE` or `WITH` statement, and only if each part is on a fixed list. Secret query values in URLs and the secret part of cache keys become `REDACTED`.
+- New: at shutdown, `dox_sentry` waits a maximum of 5 seconds for captures that are not sent, then closes Sentry.
