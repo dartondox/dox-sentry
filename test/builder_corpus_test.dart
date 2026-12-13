@@ -3,7 +3,6 @@
 // it. Each text must stay visible (`SqlText.clean` accepts it). A change in
 // the builder that writes a double-quoted token in a place that the rule of
 // `SqlText` does not know makes this test fail.
-import 'dart:io';
 
 import 'package:dox_orm/dox_orm.dart';
 import 'package:dox_sentry/src/instruments/sql_text.dart';
@@ -218,8 +217,6 @@ void main() {
             SqlText.clean(s, dialect: SqlDialect.sqlite) == null)
           s,
     ];
-    File('/private/tmp/claude-501/s/393100719763/scratchpad/corpus.txt')
-        .writeAsStringSync(sql.join('\n'));
     expect(hidden, isEmpty, reason: 'withheld:\n${hidden.join('\n')}');
   });
 

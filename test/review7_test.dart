@@ -59,7 +59,7 @@ void main() {
       // ignore: deprecated_member_use
       await Sentry.configureScope((Scope s) => s.setExtra('price', Money()));
       ErrorBridge(p.host!).capture(StateError('x'), StackTrace.current);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await until(() => t.started >= 1);
       PendingCaptures pc = p.host!.pending;
       int counted = pc.bytesOf(CaptureKind.error);
       expect(pc.droppedErrors, 0);
@@ -80,7 +80,7 @@ void main() {
         Breadcrumb(message: 'b', data: <String, dynamic>{'m': Money()}),
       );
       ErrorBridge(p.host!).capture(StateError('a'), StackTrace.current);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await until(() => t.events.isNotEmpty);
       await Sentry.configureScope((Scope s) => s.clearBreadcrumbs());
       await Sentry.configureScope(
         (Scope s) => s.setUser(
@@ -88,7 +88,7 @@ void main() {
         ),
       );
       ErrorBridge(p.host!).capture(StateError('b'), StackTrace.current);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await until(() => t.events.length >= 2);
       expect(p.host!.pending.droppedErrors, 0);
       await p.shutdown();
       await cleanShared();
@@ -180,7 +180,7 @@ void main() {
       now += const Duration(milliseconds: 600);
       await one();
       expect(counted[2], greaterThan(700000), reason: 'older than 1 second');
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => t.started >= 3);
       t.gate.complete();
       await p.shutdown();
       await cleanShared();
@@ -204,8 +204,8 @@ void main() {
         ctx['a'] = 'é' * 400000;
         runner.end(rs, httpStatus: 200);
       });
+      await until(() => t.started >= 1);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
-      await Future<void>.delayed(const Duration(milliseconds: 30));
       t.gate.complete();
       await p.shutdown();
       expect(
@@ -230,7 +230,11 @@ void main() {
       ),
     );
     ErrorBridge(p.host!).capture(StateError('outer'), StackTrace.current);
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await until(
+      () =>
+          t.events.length >= 2 &&
+          p.host!.pending.bytesOf(CaptureKind.error) == 0,
+    );
     int left = p.host!.pending.bytesOf(CaptureKind.error);
     await p.shutdown();
     expect(t.events, hasLength(2), reason: 'the inner event is sent');

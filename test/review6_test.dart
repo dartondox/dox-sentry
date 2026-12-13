@@ -41,7 +41,7 @@ Future<List<(int, int)>> run(
     counted.add(now - before);
     before = now;
   }
-  await Future<void>.delayed(const Duration(milliseconds: 30));
+  await until(() => t.started >= changes.length);
   t.gate.complete();
   await p.shutdown();
   await Sentry.configureScope((Scope s) async {

@@ -120,7 +120,7 @@ void main() {
       for (int i = 0; i < 50; i++) {
         ExceptionHandler.notifyListeners(StateError('e$i'), StackTrace.current);
       }
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await until(() => t.started >= 10 && p.host!.pending.dropped >= 40);
       expect(p.host!.pending.length, 10);
       expect(p.host!.pending.dropped, 40);
       // the shutdown does not wait for the hung uploads for ever

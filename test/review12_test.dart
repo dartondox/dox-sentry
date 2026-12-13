@@ -21,9 +21,6 @@ RequestScope begin(TransactionRunner runner) => runner.begin(
   source: SentryTransactionNameSource.route,
 );
 
-Future<void> settle() =>
-    Future<void>.delayed(const Duration(milliseconds: 250));
-
 void main() {
   test(
     'a transaction of the app that finishes first does not take the ticket',
@@ -45,7 +42,7 @@ void main() {
         unawaited(background.finish(status: const SpanStatus.ok()));
         runner.end(rs, httpStatus: 200);
       });
-      await settle();
+      await until(() => t.sizes.length >= 2);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
       t.gate.complete();
       await p.shutdown();
@@ -97,7 +94,11 @@ void main() {
         await rs.span!.finish(status: const SpanStatus.ok());
         runner.end(rs, httpStatus: 200);
       });
-      await settle();
+      await until(
+        () =>
+            t.transactions.isNotEmpty ||
+            p.host!.pending.droppedTransactions > 0,
+      );
       int dropped = p.host!.pending.droppedTransactions;
       int held = p.host!.pending.bytes;
       await p.shutdown();
@@ -145,7 +146,7 @@ void main() {
         }
         runner.end(rs, httpStatus: 200);
       });
-      await settle();
+      await until(() => t.sizes.isNotEmpty);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
       t.gate.complete();
       await p.shutdown();

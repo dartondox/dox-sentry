@@ -59,7 +59,7 @@ Future<(int, int)> errorRun(
   t.options = p.host!.options;
   await setUp?.call(p);
   ErrorBridge(p.host!).capture(StateError('x'), StackTrace.current);
-  await Future<void>.delayed(const Duration(milliseconds: 200));
+  await until(() => t.sizes.isNotEmpty);
   int counted = p.host!.pending.bytesOf(CaptureKind.error);
   t.gate.complete();
   await p.shutdown();
@@ -86,8 +86,8 @@ Future<(int, int)> transactionRun(
     await change(p, rs);
     runner.end(rs, httpStatus: 200);
   });
+  await until(() => t.sizes.isNotEmpty);
   int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
-  await Future<void>.delayed(const Duration(milliseconds: 100));
   t.gate.complete();
   await p.shutdown();
   expect(t.sizes, isNotEmpty);
@@ -126,7 +126,7 @@ void main() {
       await p.setup();
       t.options = p.host!.options;
       ErrorBridge(p.host!).capture(StateError('x'), StackTrace.current);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await until(() => p.host!.pending.droppedErrors >= 1);
       expect(p.host!.pending.droppedErrors, 1);
       t.gate.complete();
       await p.shutdown();
@@ -180,8 +180,8 @@ void main() {
         source: SentryTransactionNameSource.route,
       );
       rs.run(() => runner.end(rs, httpStatus: 200));
+      await until(() => t.sizes.isNotEmpty);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
       t.gate.complete();
       await p.shutdown();
       expect(counted, greaterThanOrEqualTo(t.sizes.first));

@@ -9,6 +9,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import 'support/harness.dart';
+
 void main() {
   for (bool groups in <bool>[false, true]) {
     test(
@@ -46,7 +48,10 @@ Future<void> _run(bool groups, {bool slow = false}) async {
   app.stderr.transform(utf8.decoder).listen(log.write);
   HttpClient http = HttpClient();
   try {
-    await until(() => '$log'.contains('Server started'));
+    await until(
+      () => '$log'.contains('Server started'),
+      timeout: const Duration(minutes: 2),
+    );
     const int n = 30;
     List<int> codes = await Future.wait(<Future<int>>[
       for (int i = 0; i < n; i++) _get(http, port, '/boom/$i'),
@@ -121,16 +126,6 @@ Future<int> _get(HttpClient http, int port, String path) async {
   HttpClientResponse res = await req.close();
   await res.drain<void>();
   return res.statusCode;
-}
-
-Future<void> until(bool Function() ok) async {
-  Stopwatch sw = Stopwatch()..start();
-  while (!ok()) {
-    if (sw.elapsed > const Duration(minutes: 2)) {
-      throw TimeoutException('start');
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-  }
 }
 
 /// A fake Sentry ingest: POST /api/1/envelope/ (gzip or plain), GET /echo.

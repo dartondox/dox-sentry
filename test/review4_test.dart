@@ -76,7 +76,7 @@ void main() {
           StateError('outside'),
           StackTrace.current,
         );
-        await Future<void>.delayed(const Duration(milliseconds: 30));
+        await until(() => t.started >= 1);
         int estimate = p.host!.pending.bytes;
         t.gate.complete();
         await p.shutdown();
@@ -102,7 +102,7 @@ void main() {
           StackTrace.current,
         );
       });
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => t.started >= 1);
       int estimate = p.host!.pending.bytes;
       t.gate.complete();
       await p.shutdown();
@@ -133,7 +133,7 @@ void main() {
           StackTrace.current,
         );
       });
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => t.started >= 1);
       int estimate = p.host!.pending.bytes;
       t.gate.complete();
       await p.shutdown();
@@ -163,7 +163,7 @@ void main() {
         }
         runner.end(rs, httpStatus: 200);
       });
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => t.started >= 1);
       int estimate = p.host!.pending.bytes;
       t.gate.complete();
       await p.shutdown();
@@ -208,7 +208,7 @@ void main() {
         StateError('important'),
         StackTrace.current,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => t.started >= pc.length);
       expect(pc.droppedErrors, 0);
       expect(pc.lengthOf(CaptureKind.error), 1);
       t.gate.complete();
@@ -228,8 +228,8 @@ void main() {
         );
       }
       // the size of an event is counted when the event is built
-      await Future<void>.delayed(const Duration(milliseconds: 80));
       PendingCaptures pc = p.host!.pending;
+      await until(() => pc.droppedErrors > 0 && t.started >= pc.length);
       expect(pc.droppedErrors, greaterThan(0));
       TransactionRunner runner = TransactionRunner(p.host!);
       RequestScope rs = runner.begin(

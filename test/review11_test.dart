@@ -35,9 +35,6 @@ class StripScrubber extends SentryScrubber {
   }
 }
 
-Future<void> settle() =>
-    Future<void>.delayed(const Duration(milliseconds: 250));
-
 void main() {
   group('a transaction that is not the request itself', () {
     test(
@@ -64,14 +61,14 @@ void main() {
             ),
           );
         });
-        await settle();
+        await until(() => t.transactions.isNotEmpty);
         expect(
           p.host!.pending.bytes,
           0,
           reason: 'the capture of the request is done',
         );
         later.complete();
-        await settle();
+        await until(() => t.transactions.length >= 2);
         expect(t.transactions, hasLength(2));
         expect(p.host!.pending.bytes, 0, reason: 'no bytes stay in the totals');
         await p.shutdown();
@@ -100,8 +97,10 @@ void main() {
         runner.end(rs, httpStatus: 200);
       });
     }
-    await settle();
     PendingCaptures pc = p.host!.pending;
+    await until(
+      () => pc.droppedTransactions > 0 && t.sizes.length >= pc.length,
+    );
     expect(pc.bytesOf(CaptureKind.transaction), lessThanOrEqualTo(200000));
     expect(pc.droppedTransactions, greaterThan(0));
     t.gate.complete();
@@ -129,7 +128,7 @@ void main() {
       }
       runner.end(rs, httpStatus: 200);
     });
-    await settle();
+    await until(() => t.sizes.isNotEmpty);
     int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
     t.gate.complete();
     await p.shutdown();
@@ -151,7 +150,7 @@ void main() {
       rs.span!.setTag('t', 't' * 30000);
       runner.end(rs, httpStatus: 200);
     });
-    await settle();
+    await until(() => t.sizes.isNotEmpty);
     int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
     t.gate.complete();
     await p.shutdown();
@@ -177,7 +176,7 @@ void main() {
     TransactionRunner runner = TransactionRunner(p.host!);
     RequestScope rs = begin(runner);
     rs.run(() => runner.end(rs, httpStatus: 200));
-    await settle();
+    await until(() => t.sizes.isNotEmpty);
     int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
     t.gate.complete();
     await p.shutdown();
@@ -193,18 +192,18 @@ void main() {
     await p.setup();
     t.options = p.host!.options;
     TransactionRunner runner = TransactionRunner(p.host!);
-    Future<int> one() async {
+    Future<int> one(int at) async {
       RequestScope rs = begin(runner);
       rs.run(() => runner.end(rs, httpStatus: 200));
-      await settle();
+      await until(() => t.sizes.length >= at);
       return p.host!.pending.bytesOf(CaptureKind.transaction);
     }
 
-    int first = await one();
+    int first = await one(1);
     p.host!.options.sdk.name = 'n' * 50000;
-    int second = await one();
+    int second = await one(2);
     p.host!.options.sdk.version = 'v' * 50000;
-    int third = await one();
+    int third = await one(3);
     expect(t.sizes, hasLength(3));
     expect(second - first, greaterThanOrEqualTo(t.sizes[1]));
     expect(third - second, greaterThanOrEqualTo(t.sizes[2]));

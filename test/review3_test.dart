@@ -1,5 +1,4 @@
 // Tests of the third QA round.
-import 'dart:async';
 
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_sentry/dox_sentry.dart';
@@ -65,12 +64,12 @@ void main() {
       );
       await p.setup();
       endTransactions(TransactionRunner(p.host!), 5);
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => t.started >= 5);
       ExceptionHandler.notifyListeners(
         StateError('important'),
         StackTrace.current,
       );
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => t.started >= 6);
       expect(p.host!.pending.lengthOf(CaptureKind.transaction), 5);
       expect(p.host!.pending.droppedErrors, 0);
       t.gate.complete();
@@ -88,7 +87,7 @@ void main() {
       );
       await p.setup();
       endTransactions(TransactionRunner(p.host!), 8);
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => p.host!.pending.droppedTransactions >= 3);
       expect(p.host!.pending.droppedTransactions, 3);
       t.gate.complete();
       await p.shutdown();
@@ -103,7 +102,7 @@ void main() {
         ExceptionHandler.notifyListeners(StateError('e$i'), StackTrace.current);
       }
       endTransactions(TransactionRunner(p.host!), 2);
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(() => p.host!.pending.droppedErrors >= 3 && t.started >= 5);
       expect(p.host!.pending.droppedErrors, 3);
       expect(p.host!.pending.droppedTransactions, 0);
       t.gate.complete();
@@ -127,9 +126,9 @@ void main() {
       // The size of an event is counted when the event is built, which is
       // later than the capture and takes longer on a slow machine (CI): wait
       // until the drops are counted, not for a fixed time.
-      for (int i = 0; i < 100 && v.droppedErrors < 7; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 50));
-      }
+      await until(
+        () => v.droppedErrors >= 7 && v.waiting > 0 && t.started >= v.waiting,
+      );
       expect(v.waiting, inInclusiveRange(1, 3));
       expect(v.droppedErrors, greaterThanOrEqualTo(7));
       expect(v.bytes, lessThanOrEqualTo(40000));
@@ -160,7 +159,9 @@ void main() {
       });
       // a small one still goes
       endTransactions(runner, 1);
-      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await until(
+        () => p.host!.pending.droppedTransactions >= 1 && t.started >= 1,
+      );
       expect(p.host!.pending.droppedTransactions, 1);
       t.gate.complete();
       await p.shutdown();

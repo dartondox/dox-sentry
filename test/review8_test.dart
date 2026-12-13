@@ -34,6 +34,7 @@ int sdkBytes(Object? json) =>
 /// holds the events of errors; a message goes at once
 class HangErrors extends FakeTransport {
   final Completer<void> gate = Completer<void>();
+  int started = 0;
 
   @override
   Future<SentryId?> send(SentryEnvelope envelope) async {
@@ -42,7 +43,10 @@ class HangErrors extends FakeTransport {
           i.originalObject is SentryEvent &&
           (i.originalObject as SentryEvent).throwable != null,
     );
-    if (error) await gate.future;
+    if (error) {
+      started++;
+      await gate.future;
+    }
     return super.send(envelope);
   }
 }
@@ -106,7 +110,7 @@ void main() {
       await p.setup();
       await setUp();
       ErrorBridge(p.host!).capture(StateError('x'), StackTrace.current);
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await until(() => t.started >= 1);
       int counted = p.host!.pending.bytesOf(CaptureKind.error);
       t.gate.complete();
       await p.shutdown();
@@ -166,8 +170,8 @@ void main() {
         await change(rs);
         runner.end(rs, httpStatus: 200);
       });
+      await until(() => t.started >= 1);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
-      await Future<void>.delayed(const Duration(milliseconds: 30));
       t.gate.complete();
       await p.shutdown();
       await cleanShared();
@@ -207,7 +211,7 @@ void main() {
       );
       ErrorBridge(p.host!)
           .capture(StateError('outer ${'y' * 300000}'), StackTrace.current);
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await until(() => t.started >= 1);
       int counted = p.host!.pending.bytesOf(CaptureKind.error);
       t.gate.complete();
       await p.shutdown();

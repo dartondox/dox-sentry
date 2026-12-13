@@ -9,6 +9,21 @@ import 'package:sentry/sentry.dart';
 
 import 'fake_transport.dart';
 
+/// Waits until [ok] is true: a test waits for what it needs, not for a
+/// fixed time (a CI runner is slower than a laptop).
+Future<void> until(
+  bool Function() ok, {
+  Duration timeout = const Duration(seconds: 10),
+}) async {
+  Stopwatch sw = Stopwatch()..start();
+  while (!ok()) {
+    if (sw.elapsed > timeout) {
+      throw TimeoutException('until: the condition did not come true');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+}
+
 const String testDsn = 'https://public@example.invalid/1';
 
 /// A [SentryConfig] with a fake transport.

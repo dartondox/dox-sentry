@@ -40,7 +40,7 @@ Future<(int, int)> measureError(
   SentryProvider p = SentryProvider(testConfig(t));
   await p.setup();
   await body(p);
-  await Future<void>.delayed(const Duration(milliseconds: 80));
+  await until(() => t.started >= 1);
   int counted = p.host!.pending.bytesOf(CaptureKind.error);
   t.gate.complete();
   await p.shutdown();
@@ -168,8 +168,8 @@ void main() {
           StackTrace.empty,
         );
         ExceptionHandler.notifyListeners(StateError('small'), StackTrace.empty);
-        await Future<void>.delayed(const Duration(milliseconds: 80));
         PendingCaptures pc = p.host!.pending;
+        await until(() => pc.droppedErrors >= 1 && t.started >= 1);
         expect(pc.droppedErrors, 1);
         // the big one is gone at once (its event was dropped), the small
         // one waits
@@ -199,7 +199,7 @@ void main() {
         await body(p, rs);
         runner.end(rs, httpStatus: 200);
       });
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await until(() => t.started >= 1);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
       t.gate.complete();
       await p.shutdown();
@@ -403,7 +403,7 @@ void main() {
       StateError('important'),
       StackTrace.current,
     );
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    await until(() => t.started >= pc.length);
     expect(pc.droppedErrors, 0);
     expect(pc.lengthOf(CaptureKind.error), 1);
     t.gate.complete();

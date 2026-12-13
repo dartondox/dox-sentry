@@ -62,7 +62,7 @@ void main() {
         }
         runner.end(rs, httpStatus: 200);
       });
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await until(() => t.sizes.isNotEmpty);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
       t.gate.complete();
       await p.shutdown();
@@ -78,7 +78,7 @@ void main() {
       TransactionRunner runner = TransactionRunner(p.host!);
       RequestScope rs = begin(runner);
       rs.run(() => runner.end(rs, httpStatus: 200));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await until(() => t.sizes.isNotEmpty);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
       t.gate.complete();
       await p.shutdown();
@@ -97,7 +97,7 @@ void main() {
       rs.run(() {
         ErrorBridge(p.host!).capture(StateError('x'), StackTrace.current);
       });
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await until(() => t.sizes.isNotEmpty);
       int counted = p.host!.pending.bytesOf(CaptureKind.error);
       t.gate.complete();
       await p.shutdown();
@@ -109,7 +109,7 @@ void main() {
   group('the base of the envelope follows the options and the sdk', () {
     Future<int> countError(SentryProvider p, RealBytes t, int at) async {
       ErrorBridge(p.host!).capture(StateError('x$at'), StackTrace.current);
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await until(() => t.sizes.length >= at);
       return p.host!.pending.bytesOf(CaptureKind.error);
     }
 
@@ -131,16 +131,16 @@ void main() {
       RealBytes t = RealBytes();
       SentryProvider p = await start(t);
       TransactionRunner runner = TransactionRunner(p.host!);
-      Future<int> one() async {
+      Future<int> one(int at) async {
         RequestScope rs = begin(runner);
         rs.run(() => runner.end(rs, httpStatus: 200));
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await until(() => t.sizes.length >= at);
         return p.host!.pending.bytesOf(CaptureKind.transaction);
       }
 
-      int first = await one();
+      int first = await one(1);
       p.host!.options.release = 'r' * 100000;
-      int both = await one();
+      int both = await one(2);
       expect(t.sizes, hasLength(2));
       expect(both - first, greaterThanOrEqualTo(t.sizes[1]));
       t.gate.complete();
@@ -165,7 +165,7 @@ void main() {
       TransactionRunner runner = TransactionRunner(p.host!);
       RequestScope rs = begin(runner);
       rs.run(() => runner.end(rs, httpStatus: 200));
-      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await until(() => t.sizes.isNotEmpty);
       int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
       t.gate.complete();
       await p.shutdown();
@@ -186,7 +186,7 @@ void main() {
       SentryId requestTrace = rs.traceId;
       await Sentry.captureMessage('outside');
       Sentry.logger.info('a line outside');
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await until(() => t.events.isNotEmpty && t.logs.isNotEmpty);
       await p.shutdown();
       expect(t.events, hasLength(1));
       expect(t.events.single.contexts.trace?.traceId, isNot(requestTrace));
