@@ -98,8 +98,10 @@ class TransactionRunner {
     // The root of the transaction: what the options write (release, ...,
     // the `sdk` field), the name (also in the header of the envelope), and
     // the trace context.
+    // The `sdk` field is in the body and in the header: base has it once.
     int bytes =
         _runtime.envelopeBase() +
+        _runtime.sdkBytes +
         2 * SizeEstimate.jsonText(rs.name ?? '') +
         1024 +
         rs.spanBytes +
@@ -116,10 +118,16 @@ class TransactionRunner {
             : httpStatus == null
             ? SpanStatus.ok()
             : SpanStatus.fromHttpStatusCode(httpStatus));
+    // the data, tags and measurements that the app put on the root are
+    // counted when the event is built (`RequestScopeProcessor`), with this
+    // ticket
+    CaptureTicket ticket = CaptureTicket();
+    rs.ticket = ticket;
     _runtime.pending.add(
       CaptureKind.transaction,
       tx.finish(status: finalStatus),
       bytes: bytes,
+      ticket: ticket,
     );
   }
 }

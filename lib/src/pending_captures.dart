@@ -24,6 +24,21 @@ class CaptureTicket {
 
   /// true when the event took the ticket: it counts for one event only
   bool claimed = false;
+
+  PendingCaptures? _owner;
+  CaptureKind? _kind;
+
+  /// Counts [more] bytes that are known after the capture started (the data
+  /// that an app put on the root of a transaction, known when the event is
+  /// built). The bytes go back with the others when the capture is done.
+  /// There is no limit here: the limit was checked at the start.
+  void grow(int more) {
+    PendingCaptures? owner = _owner;
+    CaptureKind? kind = _kind;
+    if (owner == null || kind == null || more <= 0) return;
+    bytes += more;
+    owner._grow(kind, more);
+  }
 }
 
 /// The captures that are not sent yet. The shutdown waits for them (a
@@ -111,6 +126,14 @@ class PendingCaptures {
     return true;
   }
 
+  void _grow(CaptureKind kind, int more) {
+    if (kind == CaptureKind.error) {
+      _errorBytes += more;
+    } else {
+      _transactionBytes += more;
+    }
+  }
+
   void _drop(CaptureKind kind) {
     if (kind == CaptureKind.error) {
       droppedErrors++;
@@ -144,6 +167,10 @@ class PendingCaptures {
     CaptureTicket? ticket,
   }) {
     _set.add(capture);
+    if (ticket != null) {
+      ticket._owner = this;
+      ticket._kind = kind;
+    }
     if (kind == CaptureKind.error) {
       _errors++;
       _errorBytes += bytes;

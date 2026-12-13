@@ -21,26 +21,35 @@ class SentryHost {
        keyMask = KeyMask(config.hiddenKeyPrefixes);
 
   /// The bytes of the envelope that do not depend on the event: a fixed
-  /// part, and the texts that the SDK writes from its options in the body
-  /// and in the header of the envelope (release, environment, dist, server
-  /// name, twice each), and its `sdk` field. Made again only when one of
-  /// them changes.
+  /// part, the `sdk` field once ([sdkBytes]), and the texts that the SDK
+  /// writes from its options (release, environment, dist, server name),
+  /// each twice: once in the body and once in the header of the envelope.
+  /// Made again when one of them changes: the options are compared by
+  /// identity, and the `sdk` by its object and the counts of its packages
+  /// and integrations.
   int envelopeBase() {
     SentryOptions o = options;
+    SdkVersion sdk = o.sdk;
     if (!identical(o.release, _release) ||
         !identical(o.environment, _environment) ||
         !identical(o.dist, _dist) ||
         !identical(o.serverName, _serverName) ||
-        o.sdk.packages.length != _packages) {
+        !identical(sdk, _sdk) ||
+        sdk.packages.length != _packages ||
+        sdk.integrations.length != _integrations) {
       _release = o.release;
       _environment = o.environment;
       _dist = o.dist;
       _serverName = o.serverName;
-      _packages = o.sdk.packages.length;
+      _sdk = sdk;
+      _packages = sdk.packages.length;
+      _integrations = sdk.integrations.length;
+      _sdkBytes =
+          SizeEstimate.jsonBytes(sdk.toJson()) ??
+          SizeEstimate.unknownAttachment;
       _base =
           SizeEstimate.envelopeFixed +
-          (SizeEstimate.jsonBytes(o.sdk.toJson()) ??
-              SizeEstimate.unknownAttachment) +
+          _sdkBytes +
           2 *
               (SizeEstimate.jsonText(_release ?? '') +
                   SizeEstimate.jsonText(_environment ?? '') +
@@ -50,11 +59,17 @@ class SentryHost {
     return _base;
   }
 
+  /// the bytes of the `sdk` field (valid after [envelopeBase])
+  int get sdkBytes => _sdkBytes;
+
   String? _release;
   String? _environment;
   String? _dist;
   String? _serverName;
+  SdkVersion? _sdk;
   int _packages = -1;
+  int _integrations = -1;
+  int _sdkBytes = 0;
   int _base = 0;
 
   final HubAdapter hub;

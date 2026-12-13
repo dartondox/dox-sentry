@@ -204,6 +204,13 @@ class SentryProvider extends DoxProvider {
     // this one is built has the same zone and the same ticket, but a hint
     // of its own, and is not counted (like each static capture). A scrubber
     // or a processor that gives back a new event keeps the hint.
+    //
+    // Known limit: a processor that passes its OWN `hint` on to a nested
+    // `Sentry.capture...` gives that nested event the same hint, and it can
+    // take the ticket first. It is not told from an event that a processor
+    // replaced (which has no `throwable` either), so it is not fixed: the
+    // inner event is then counted for the outer one, and the outer event is
+    // not counted.
     if (found.claimed || !identical(hint, found.hint)) return event;
     found.claimed = true;
     int bytes = await SizeEstimate.eventBytes(
@@ -212,6 +219,9 @@ class SentryProvider extends DoxProvider {
       hint,
       host.envelopeBase(),
     );
+    // the name of the transaction of the request is in the header of the
+    // envelope (`trace`) too, once more than the event has it
+    bytes += SizeEstimate.jsonText(RequestScope.current?.name ?? '');
     return host.pending.reserve(CaptureKind.error, found, bytes) ? event : null;
   }
 

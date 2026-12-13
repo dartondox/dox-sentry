@@ -5,6 +5,7 @@ import 'package:dox_core/dox_core.dart';
 import 'package:meta/meta.dart';
 import 'package:sentry/sentry.dart';
 
+import 'pending_captures.dart';
 import 'scope_changes.dart';
 import 'sentry_internals.dart';
 import 'sentry_scrubber.dart';
@@ -138,6 +139,11 @@ class RequestScope {
     );
     return scope;
   }
+
+  /// the ticket of the capture of the transaction of this request; the
+  /// processor adds the bytes of the root data to it. Not for app code.
+  @internal
+  CaptureTicket? ticket;
 
   /// the name of the transaction, for its size. Not for app code.
   @internal
@@ -347,6 +353,11 @@ class RequestScopeProcessor implements EventProcessor {
     // the hub scope put its shared (isolate-wide) trace here; a
     // transaction carries its own trace context, keep it
     if (!transaction) event.contexts.trace = null;
+    // what the app put on the root of the transaction (setData, setTag,
+    // setMeasurement) is counted for the limit now: it is known only here
+    if (event is SentryTransaction) {
+      rs.ticket?.grow(SizeEstimate.rootExtra(event));
+    }
     event.request ??= rs.requestInfo(_urlMask);
     Scope scope = rs.scope;
     // `Scope.applyToEvent` keeps what the event has: take the shared data

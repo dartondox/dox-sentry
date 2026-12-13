@@ -170,6 +170,37 @@ class SizeEstimate {
         unknownAttachment;
   }
 
+  /// What an app put on the root of a transaction: its tags, its data and
+  /// its measurements (read from the event, as the root is not open to
+  /// read). The texts count by [jsonText]; it is cheap when there is none.
+  static int rootExtra(SentryTransaction tx) {
+    int sum = 0;
+    Map<String, String>? tags = tx.tags;
+    if (tags != null) {
+      for (MapEntry<String, String> t in tags.entries) {
+        sum += 8 + jsonText(t.key) + jsonText(t.value);
+      }
+    }
+    // the data is written twice: in the trace context and in `extra`
+    Map<String, dynamic>? data = tx.contexts.trace?.data;
+    if (data != null) {
+      for (MapEntry<String, dynamic> d in data.entries) {
+        Object? v = d.value;
+        int one = 8 + jsonText(d.key);
+        one += v is String
+            ? jsonText(v)
+            : (v == null || v is num || v is bool)
+            ? 32
+            : (jsonBytes(v) ?? unknownAttachment);
+        sum += 2 * one;
+      }
+    }
+    for (MapEntry<String, SentryMeasurement> m in tx.measurements.entries) {
+      sum += 96 + jsonText(m.key) + jsonText(m.value.unit?.name ?? '');
+    }
+    return sum;
+  }
+
   /// The header of the envelope item of an attachment: the file name, the
   /// content type and the type are written in it, and a fixed part is for
   /// the keys and the length.
