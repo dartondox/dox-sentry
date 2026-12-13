@@ -5,7 +5,6 @@ import 'package:dox_core/dox_core.dart';
 import 'package:meta/meta.dart';
 import 'package:sentry/sentry.dart';
 
-import 'pending_captures.dart';
 import 'scope_changes.dart';
 import 'sentry_internals.dart';
 import 'sentry_scrubber.dart';
@@ -140,11 +139,6 @@ class RequestScope {
     return scope;
   }
 
-  /// the ticket of the capture of the transaction of this request; the
-  /// processor adds the bytes of the root data to it. Not for app code.
-  @internal
-  CaptureTicket? ticket;
-
   /// the name of the transaction, for its size. Not for app code.
   @internal
   String? get name => _name;
@@ -182,27 +176,9 @@ class RequestScope {
   @internal
   int spanBytes = 0;
 
-  /// How many bytes the scope fields of this request take in a
-  /// transaction (user, tags, contexts, extra, fingerprint) and its request
-  /// data: the UTF-8 length of their JSON. It runs once, when a sampled
-  /// transaction ends. Not for app code.
+  /// how many spans [spanBytes] counts. Not for app code.
   @internal
-  int fieldBytes(UrlMask mask, ContextSizes sizes) {
-    int sum = 0;
-    Scope? scope = _scope;
-    if (scope != null) {
-      sum +=
-          SizeEstimate.scopeFieldBytes(scope) +
-          sizes.request(scope, _builtAt, SizeEstimate.contextBytes);
-    }
-    SentryRequest? info = requestInfo(mask);
-    if (info != null) {
-      sum +=
-          SizeEstimate.jsonBytes(info.toJson()) ??
-          SizeEstimate.unknownAttachment;
-    }
-    return sum;
-  }
+  int spanCount = 0;
 
   static final Object _key = Object();
 
@@ -353,11 +329,6 @@ class RequestScopeProcessor implements EventProcessor {
     // the hub scope put its shared (isolate-wide) trace here; a
     // transaction carries its own trace context, keep it
     if (!transaction) event.contexts.trace = null;
-    // what the app put on the root of the transaction (setData, setTag,
-    // setMeasurement) is counted for the limit now: it is known only here
-    if (event is SentryTransaction) {
-      rs.ticket?.grow(SizeEstimate.rootExtra(event));
-    }
     event.request ??= rs.requestInfo(_urlMask);
     Scope scope = rs.scope;
     // `Scope.applyToEvent` keeps what the event has: take the shared data
@@ -449,5 +420,31 @@ class LogTraceProcessor {
       log.spanId = rs.span?.context.spanId;
     }
     return _scrubber.log(log);
+  }
+}
+
+/// The size of the scope fields of a request. These are on an extension
+/// that the package does not export: they use types that are not public.
+extension RequestScopeSizes on RequestScope {
+  /// How many bytes the scope fields of this request take in a
+  /// transaction (user, contexts, extra, fingerprint) and its request data:
+  /// the UTF-8 length of their JSON. The tags are counted with the event
+  /// (`SizeEstimate.rootExtra`). It runs once, when a sampled transaction
+  /// ends.
+  int fieldBytes(UrlMask mask, ContextSizes sizes) {
+    int sum = 0;
+    Scope? scope = _scope;
+    if (scope != null) {
+      sum +=
+          SizeEstimate.scopeFieldBytes(scope) +
+          sizes.request(scope, _builtAt, SizeEstimate.contextBytes);
+    }
+    SentryRequest? info = requestInfo(mask);
+    if (info != null) {
+      sum +=
+          SizeEstimate.jsonBytes(info.toJson()) ??
+          SizeEstimate.unknownAttachment;
+    }
+    return sum;
   }
 }

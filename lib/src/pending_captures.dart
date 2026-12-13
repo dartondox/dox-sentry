@@ -28,18 +28,30 @@ class CaptureTicket {
   PendingCaptures? _owner;
   CaptureKind? _kind;
 
+  /// true when the capture is done and its bytes went back
+  bool done = false;
+
   /// Counts [more] bytes that are known after the capture started (the data
-  /// that an app put on the root of a transaction, known when the event is
-  /// built). The bytes go back with the others when the capture is done.
-  /// There is no limit here: the limit was checked at the start.
-  void grow(int more) {
+  /// that an app put on the root of a transaction, and its own spans, known
+  /// when the event is built). The bytes go back with the others when the
+  /// capture is done. False when they do not fit in the limit of the kind:
+  /// the drop is counted, and the caller drops the event. After the capture
+  /// is done it does nothing and gives true: nothing holds the bytes.
+  bool grow(int more) {
     PendingCaptures? owner = _owner;
     CaptureKind? kind = _kind;
-    if (owner == null || kind == null || more <= 0) return;
+    if (done || owner == null || kind == null || more <= 0) return true;
+    if (!owner._grow(kind, more)) return false;
     bytes += more;
-    owner._grow(kind, more);
+    return true;
   }
 }
+
+/// The ticket of the capture of the transaction of each request, for the
+/// data that the app puts on its root. Not for app code.
+final Expando<CaptureTicket> transactionTickets = Expando<CaptureTicket>(
+  'dox_sentry transaction ticket',
+);
 
 /// The captures that are not sent yet. The shutdown waits for them (a
 /// limited time) before it closes Sentry, which closes the HTTP client.
@@ -126,12 +138,20 @@ class PendingCaptures {
     return true;
   }
 
-  void _grow(CaptureKind kind, int more) {
+  bool _grow(CaptureKind kind, int more) {
+    int maxBytes = kind == CaptureKind.error
+        ? maxErrorBytes
+        : maxTransactionBytes;
+    if (bytesOf(kind) + more > maxBytes) {
+      _drop(kind);
+      return false;
+    }
     if (kind == CaptureKind.error) {
       _errorBytes += more;
     } else {
       _transactionBytes += more;
     }
+    return true;
   }
 
   void _drop(CaptureKind kind) {
@@ -180,6 +200,7 @@ class PendingCaptures {
     }
     void done() {
       if (!_set.remove(capture)) return;
+      ticket?.done = true;
       int held = bytes + (ticket?.bytes ?? 0);
       if (kind == CaptureKind.error) {
         _errors--;

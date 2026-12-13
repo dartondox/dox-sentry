@@ -122,7 +122,7 @@ class TransactionRunner {
     // counted when the event is built (`RequestScopeProcessor`), with this
     // ticket
     CaptureTicket ticket = CaptureTicket();
-    rs.ticket = ticket;
+    transactionTickets[rs] = ticket;
     _runtime.pending.add(
       CaptureKind.transaction,
       tx.finish(status: finalStatus),

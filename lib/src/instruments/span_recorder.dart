@@ -48,6 +48,7 @@ class SpanRecorder {
         startTimestamp: start,
       );
       Map<String, Object>? built = data?.call();
+      rs.spanCount++;
       rs.spanBytes +=
           SizeEstimate.spanFixed +
           SizeEstimate.jsonText(description) +

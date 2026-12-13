@@ -110,6 +110,7 @@ class HttpClientInstrument extends Instrument {
     ISentrySpan? child;
     if (tx != null) {
       description = '$method ${_host.urlMask.url(url.toString())}';
+      rs.spanCount++;
       rs.spanBytes +=
           SizeEstimate.spanFixed + SizeEstimate.jsonText(description) + 256;
       child = tx.startChild('http.client', description: description);

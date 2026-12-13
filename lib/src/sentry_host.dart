@@ -35,6 +35,8 @@ class SentryHost {
         !identical(o.dist, _dist) ||
         !identical(o.serverName, _serverName) ||
         !identical(sdk, _sdk) ||
+        !identical(sdk.name, _sdkName) ||
+        !identical(sdk.version, _sdkVersion) ||
         sdk.packages.length != _packages ||
         sdk.integrations.length != _integrations) {
       _release = o.release;
@@ -42,6 +44,8 @@ class SentryHost {
       _dist = o.dist;
       _serverName = o.serverName;
       _sdk = sdk;
+      _sdkName = sdk.name;
+      _sdkVersion = sdk.version;
       _packages = sdk.packages.length;
       _integrations = sdk.integrations.length;
       _sdkBytes =
@@ -67,6 +71,8 @@ class SentryHost {
   String? _dist;
   String? _serverName;
   SdkVersion? _sdk;
+  String? _sdkName;
+  String? _sdkVersion;
   int _packages = -1;
   int _integrations = -1;
   int _sdkBytes = 0;

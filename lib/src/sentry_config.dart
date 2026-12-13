@@ -325,14 +325,16 @@ class SentryConfig {
 
   /// The same for the transactions that wait. It has its own number, so
   /// transactions never make an error drop. The scope fields of the
-  /// transaction (user, tags, contexts, extra, fingerprint), its request
+  /// transaction (user, contexts, extra, fingerprint), its request
   /// data and the attachments that go with transactions are measured when
   /// it ends. The size of the contexts of the shared scope is kept for at
   /// most 1 second (and measured again when a context is set or removed),
   /// so an edit in place of a context object is seen within that time. Its
   /// spans are counted when they are made, from the UTF-8
-  /// length of their texts after the JSON escapes; a span that your own
-  /// code starts is not counted. The default is 64 MiB.
+  /// length of their texts after the JSON escapes. The tags, the data and
+  /// the measurements that the app put on the root, and the spans that the
+  /// app started, are counted when the event is final (after the scrubber);
+  /// if they do not fit, the transaction is dropped. The default is 64 MiB.
   final int maxPendingTransactionBytes;
 
   /// the most breadcrumbs of one request

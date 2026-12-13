@@ -148,22 +148,21 @@ class SizeEstimate {
     return (jsonBytes(contexts.toJson()) ?? unknownAttachment) + runtimes;
   }
 
-  /// The JSON of the fields that [scope] adds, except its contexts: the
-  /// user, the tags, the extra data and the fingerprint. Only the fields
+  /// The JSON of the fields that [scope] adds, except its contexts and its
+  /// tags (the tags are counted once, from the event: `rootExtra`): the
+  /// user, the extra data and the fingerprint. Only the fields
   /// that are set are encoded.
   static int scopeFieldBytes(Scope scope) {
     // `extra` is deprecated, but an event still carries it
     // ignore: deprecated_member_use
     Map<String, Object?> extra = scope.extra;
-    Map<String, String> tags = scope.tags;
     List<String> fingerprint = scope.fingerprint;
     SentryUser? user = scope.user;
-    if (user == null && tags.isEmpty && extra.isEmpty && fingerprint.isEmpty) {
+    if (user == null && extra.isEmpty && fingerprint.isEmpty) {
       return 0;
     }
     return jsonBytes(<String, Object?>{
           'user': ?user?.toJson(),
-          if (tags.isNotEmpty) 'tags': tags,
           if (extra.isNotEmpty) 'extra': extra,
           if (fingerprint.isNotEmpty) 'fingerprint': fingerprint,
         }) ??
@@ -197,6 +196,18 @@ class SizeEstimate {
     }
     for (MapEntry<String, SentryMeasurement> m in tx.measurements.entries) {
       sum += 96 + jsonText(m.key) + jsonText(m.value.unit?.name ?? '');
+    }
+    return sum;
+  }
+
+  /// The JSON of the spans of [tx], all of them. It runs only when the
+  /// transaction has spans that dox_sentry did not make (the app started
+  /// them), so the spans of dox_sentry are then counted twice, which is
+  /// safe.
+  static int spansBytes(SentryTransaction tx) {
+    int sum = 0;
+    for (SentrySpan span in tx.spans) {
+      sum += jsonBytes(span.toJson()) ?? unknownAttachment;
     }
     return sum;
   }

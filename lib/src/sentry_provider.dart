@@ -185,9 +185,32 @@ class SentryProvider extends DoxProvider {
       SentryEvent? cleaned = scrubber.event(event);
       return cleaned == null ? null : await _count(cleaned, hint);
     };
-    o.beforeSendTransaction = (SentryTransaction transaction, Hint hint) =>
-        scrubber.transaction(transaction);
+    o.beforeSendTransaction = (SentryTransaction transaction, Hint hint) {
+      SentryTransaction? cleaned = scrubber.transaction(transaction);
+      return cleaned == null ? null : _countTransaction(cleaned);
+    };
     o.beforeSendLog = LogTraceProcessor(scrubber).apply;
+  }
+
+  /// Counts what the app put on the root of the transaction of a request
+  /// (data, tags, measurements, and the spans that the app started), when
+  /// the event is final (after the processors and the scrubber). Gives null
+  /// (the transaction is dropped, and counted) when it does not fit in
+  /// `maxPendingTransactionBytes`. Only the transaction of the request itself
+  /// is counted: its root span is the span of the request. A transaction
+  /// that app code starts and finishes in the zone of the request (a
+  /// background task) is none of our captures and is not counted.
+  SentryTransaction? _countTransaction(SentryTransaction tx) {
+    RequestScope? rs = RequestScope.current;
+    if (rs == null) return tx;
+    CaptureTicket? ticket = transactionTickets[rs];
+    if (ticket == null || ticket.claimed) return tx;
+    if (tx.contexts.trace?.spanId != rs.span?.context.spanId) return tx;
+    ticket.claimed = true;
+    int extra = SizeEstimate.rootExtra(tx);
+    // spans that dox_sentry did not make: the app started them
+    if (tx.spans.length != rs.spanCount) extra += SizeEstimate.spansBytes(tx);
+    return ticket.grow(extra) ? tx : null;
   }
 
   /// Counts the real size of the event of a capture of dox_sentry against
