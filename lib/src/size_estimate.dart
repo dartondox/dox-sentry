@@ -99,18 +99,11 @@ class SizeEstimate {
   static final JsonUtf8Encoder _encoder = JsonUtf8Encoder(null, _fallback);
 
   /// What the encoder writes for an object that it can not write: its
-  /// `toJson()` when it has one (a `SentryUser`, a context), else its
-  /// `toString()`. The SDK calls `toJson()` itself before it encodes; this
-  /// does the same for the objects that are measured before that.
-  static Object? _fallback(Object? o) {
-    if (o == null) return null;
-    try {
-      // ignore: avoid_dynamic_calls
-      return (o as dynamic).toJson();
-    } catch (_) {
-      return safeText(o);
-    }
-  }
+  /// `toString()`, as the SDK does (`jsonSerializationFallback`). The SDK
+  /// never calls `toJson()` here: it converts its own types before it
+  /// encodes, so callers convert them too (`toJson()` of the event, the
+  /// user, the contexts).
+  static Object? _fallback(Object? o) => o == null ? null : safeText(o);
 
   /// The exact UTF-8 length of [json] as the SDK writes it, counted while
   /// the encoder writes, with no copy of the bytes. Null when it can not be
@@ -137,7 +130,9 @@ class SizeEstimate {
   static int contextBytes(Scope scope) {
     // a scope starts with a key for each known context, and the value of
     // each is null: only the contexts that are set are encoded
-    Map<String, Object?>? contexts;
+    // `Contexts.toJson()` is what the SDK writes: it converts its own types
+    // and writes the other contexts as they are
+    Contexts? contexts;
     int runtimes = 0;
     for (MapEntry<String, dynamic> c in scope.contexts.entries) {
       Object? value = c.value;
@@ -145,11 +140,11 @@ class SizeEstimate {
       if (value is List<SentryRuntime>) {
         runtimes += runtimeBytes(value);
       } else {
-        (contexts ??= <String, Object?>{})[c.key] = value;
+        (contexts ??= Contexts())[c.key] = value;
       }
     }
     if (contexts == null) return runtimes;
-    return (jsonBytes(contexts) ?? unknownAttachment) + runtimes;
+    return (jsonBytes(contexts.toJson()) ?? unknownAttachment) + runtimes;
   }
 
   /// The JSON of the fields that [scope] adds, except its contexts: the
@@ -166,7 +161,7 @@ class SizeEstimate {
       return 0;
     }
     return jsonBytes(<String, Object?>{
-          'user': ?user,
+          'user': ?user?.toJson(),
           if (tags.isNotEmpty) 'tags': tags,
           if (extra.isNotEmpty) 'extra': extra,
           if (fingerprint.isNotEmpty) 'fingerprint': fingerprint,

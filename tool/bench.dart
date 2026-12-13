@@ -5,11 +5,14 @@
 //   dart build cli -t tool/bench.dart -o /tmp/bench && /tmp/bench/bundle/bin/bench rate0
 //
 // Modes: off (the body only), rate0 (no transaction), rate01, rate1, and
+// call0 and call1 (rate 0 and 1, and one outgoing call of dox_http_client in
+// each request: the hooks run, there is no network), and
 // err0 (rate 0, and one error in each request: its event is measured
 // exactly before it goes).
 // ignore_for_file: avoid_print
 import 'dart:async';
 
+import 'package:dox_http_client/dox_http_client.dart';
 import 'package:dox_sentry/dox_sentry.dart';
 import 'package:dox_sentry/src/error_bridge.dart';
 import 'package:dox_sentry/src/instruments/span_recorder.dart';
@@ -26,7 +29,7 @@ Future<void> main(List<String> args) async {
   String mode = args.isEmpty ? 'rate0' : args.first;
   double rate = switch (mode) {
     'rate01' => 0.1,
-    'rate1' => 1,
+    'rate1' || 'call1' => 1,
     _ => 0,
   };
   SentryProvider provider = SentryProvider(
@@ -60,6 +63,21 @@ Future<void> main(List<String> args) async {
         recorder.record(
           operation: 'db.sql.query',
           description: 'SELECT orders',
+        );
+      }
+      if (mode == 'call0' || mode == 'call1') {
+        Uri url = Uri.parse('http://127.0.0.1:1/x?token=abc&page=1');
+        Map<String, String>? headers = DoxHttpClient.requestHeaders!(
+          'GET',
+          url,
+          null,
+        );
+        DoxHttpClient.requestListener!(
+          'GET',
+          url,
+          headers ?? <String, String>{},
+          null,
+          Duration.zero,
         );
       }
       if (mode == 'err0') {

@@ -187,7 +187,9 @@ class RequestScope {
     }
     SentryRequest? info = requestInfo(mask);
     if (info != null) {
-      sum += SizeEstimate.jsonBytes(info) ?? SizeEstimate.unknownAttachment;
+      sum +=
+          SizeEstimate.jsonBytes(info.toJson()) ??
+          SizeEstimate.unknownAttachment;
     }
     return sum;
   }

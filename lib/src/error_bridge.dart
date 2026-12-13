@@ -45,7 +45,7 @@ class ErrorBridge {
       }
       // each capture holds its event until the upload ends: a limit
       if (!_host.pending.admit(CaptureKind.error)) return;
-      CaptureTicket ticket = CaptureTicket();
+      CaptureTicket ticket = CaptureTicket()..error = error;
       // `beforeSend` of the provider finds the ticket in the zone and
       // counts the real size of the event
       Future<Object?> sent = runZoned(

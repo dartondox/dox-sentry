@@ -13,7 +13,12 @@ class CaptureTicket {
 
   int bytes = 0;
 
-  /// true when an event took the ticket: it counts for one event only
+  /// The error that this capture is for. The event of this error takes the
+  /// ticket (its `throwable` is this object). Other events in the same zone
+  /// (an app processor that sends its own) are not counted.
+  Object? error;
+
+  /// true when the event took the ticket: it counts for one event only
   bool claimed = false;
 }
 

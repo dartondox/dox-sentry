@@ -38,6 +38,11 @@ class HttpClientInstrument extends Instrument {
   static bool _headersPut = false;
 
   /// the span that [_addHeaders] made for a header map
+  /// the description that [_addHeaders] made for a header map
+  static final Expando<String> _described = Expando<String>(
+    'dox_sentry description',
+  );
+
   static final Expando<ISentrySpan> _children = Expando<ISentrySpan>(
     'dox_sentry span',
   );
@@ -97,17 +102,18 @@ class HttpClientInstrument extends Instrument {
       }
     }
     ISentrySpan? tx = rs.span;
-    // the description holds the masked URL, which can be longer than the
-    // URL (`token` becomes `token=REDACTED`): count the text that is sent
-    String description = '$method ${_host.urlMask.url(url.toString())}';
+    // The description holds the masked URL, which can be longer than the
+    // URL (`token` becomes `token=REDACTED`): count the text that is sent.
+    // Only a sampled request makes it here; the other one makes it when the
+    // call ends. It is made once.
+    String? description;
+    ISentrySpan? child;
     if (tx != null) {
+      description = '$method ${_host.urlMask.url(url.toString())}';
       rs.spanBytes +=
           SizeEstimate.spanFixed + SizeEstimate.jsonText(description) + 256;
+      child = tx.startChild('http.client', description: description);
     }
-    ISentrySpan? child = tx?.startChild(
-      'http.client',
-      description: description,
-    );
     SentryTraceHeader trace =
         child?.toSentryTrace() ??
         generateSentryTraceHeader(traceId: rs.traceId, sampled: rs.sampled);
@@ -123,7 +129,10 @@ class HttpClientInstrument extends Instrument {
       if (_host.options.propagateTraceparent && !_has(headers, 'traceparent'))
         'traceparent': formatAsW3CHeader(trace),
     };
-    if (child != null) _children[out] = child;
+    if (child != null) {
+      _children[out] = child;
+      _described[out] = description;
+    }
     return out;
   }
 
@@ -146,7 +155,9 @@ class HttpClientInstrument extends Instrument {
     if (rs == null) return;
     int? status = response?.statusCode;
     bool failed = status == null || status >= 400;
-    String description = '$method ${_host.urlMask.url(url.toString())}';
+    // made already when the request is sampled
+    String description =
+        _described[headers] ?? '$method ${_host.urlMask.url(url.toString())}';
     ISentrySpan? child = _children[headers];
     if (child == null) {
       // no span of ours for this map (not sampled, or a later hook copied
