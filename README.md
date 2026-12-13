@@ -68,7 +68,7 @@ The provider runs `Sentry.init` in each isolate of the web server. At shutdown i
 | `SENTRY_TRACES_SAMPLE_RATE` | `0` | The part of the requests, jobs and tasks that make a transaction, from 0 to 1. With 0, `dox_sentry` sends errors and logs only. |
 | `SENTRY_ENABLE_LOGS` | `true` | `false` stops the log lines of Dox. They are then not sent as Sentry logs and not kept as breadcrumbs. |
 
-`SentryConfig.fromEnv()` also has a parameter for each field that has no `.env` key, for example `ignorePaths`, `instruments` and `maxQueueSize`. Each parameter has the same default as in the `SentryConfig()` constructor.
+`SentryConfig.fromEnv()` also has a parameter for each field that has no `.env` key, for example `ignorePaths`, `instruments` and `maxPendingCaptures`. Each parameter has the same default as in the `SentryConfig()` constructor.
 
 ## On and off
 
@@ -92,7 +92,9 @@ The provider runs `Sentry.init` in each isolate of the web server. At shutdown i
 | `captureQueryText` | `bool` | `true` | Sends the SQL text of each query, if the text is safe. Refer to [What is never sent](#what-is-never-sent). |
 | `hiddenQueryKeys` | `List<String>` | `UrlMask.defaultHiddenKeys` | The query fields of a URL whose values are sent as `REDACTED`. |
 | `hiddenKeyPrefixes` | `List<String>` | `session:`, `rate_limit:`, `auth:throttle:` | A cache key with one of these parts is sent up to the end of the part, then `REDACTED`. |
-| `maxQueueSize` | `int` | `1000` | The length of the queue of `Sentry.captureException`, `captureEvent` and `captureMessage`, which your own code can call. The Sentry SDK drops a capture of these past 30 that are in flight, with no sign. The errors that `dox_sentry` captures have no queue limit. |
+| `maxQueueSize` | `int` | `1000` | The length of the queue of `Sentry.captureException`, `captureEvent` and `captureMessage`, which your own code can call. The SDK drops a capture of these past this number that are in flight, with no sign. The default of the SDK is 30. `dox_sentry` does not use this queue for its own errors. |
+| `maxPendingCaptures` | `int` | `1000` | The most captures that `dox_sentry` sends (errors and transactions) and that are not sent yet in one isolate. Each holds its event in memory. Past the limit a capture is dropped and counted, and one line on stderr tells it, at most once a minute. |
+| `scrubber` | `SentryScrubber` | sends all | Your own cleaning of events, transactions, logs and breadcrumbs. Refer to [Your own cleaning](#your-own-cleaning). |
 | `maxBreadcrumbs` | `int` | `100` | The maximum number of breadcrumbs of one request. |
 | `sendTimeout` | `Duration` | 10 seconds | The time limit of one upload to Sentry. |
 | `shutdownTimeout` | `Duration` | 5 seconds | The maximum time of the whole shutdown: the wait for captures that are not sent, and the flush of the logs. |
@@ -136,6 +138,7 @@ A request continues the trace of a `sentry-trace` header, or of a `traceparent` 
 
 - No request body, no cookie, no session data and no header value.
 - No SQL value. The SQL text is sent only for a `SELECT`, `INSERT`, `UPDATE`, `DELETE` or `WITH` statement. Each part of the text must be on a fixed list: names, the quoted names of the query builder, placeholders, numbers (as `?`) and plain operators. Else only the verb of the statement is sent, and `dox.db.query.text_withheld` is true.
+- On SQLite, a double-quoted token can be a text: SQLite reads `"abc"` as a text when no column has that name. So the text is sent only when each double-quoted token stands where the query builder of `dox_orm` writes a name: a table, an alias, a list of columns, the left side of a comparison with a placeholder, `NULL` or a list of values on the right, `"a"."id" = "b"."a_id"`, and so on. Everything else is withheld, for example `WHERE "secret" = email`, `IN ("abc")` or `max("a", b)`. The unqualified `whereColumn('a', 'b')` is withheld. Three places stay open, because a name and a text look the same there: the list after `SELECT`, the list after `ORDER BY` or `GROUP BY`, and the name after `AS`.
 - No secret query value in a URL. The values of `hiddenQueryKeys` become `REDACTED`. User info and fragments of a URL are taken out.
 - No secret part of a cache key. A key with one of `hiddenKeyPrefixes` ends in `REDACTED`. A Redis span has no key and no value.
 - No data of a view, a mail (address, subject, body) or a log line (`data`).
@@ -164,7 +167,7 @@ At rate 0.1, the 10 percent of requests that are sampled pay most of the cost. S
 
 - Sentry bills for events, transactions, spans and logs. Each log line of Dox is a Sentry log. Set `SENTRY_ENABLE_LOGS=false` if you do not want them.
 - A request with errors only (rate 0) makes a zone and a small object. The Sentry scope and the trace ID are made only when an error, a tag, a log line or an outgoing call needs them. Each query, cache call and Redis command keeps a small record for the breadcrumbs, at most `maxBreadcrumbs`. Turn a source off with `SentryInstruments` if you do not need it.
-- Each isolate has its own Sentry client and its own upload queue. `dox_sentry` sends with the native HTTP client of `dox_http_client`. Its uploads make no span and carry no trace header.
+- Each isolate has its own Sentry client. `dox_sentry` sends with the native HTTP client of `dox_http_client`. At most `maxPendingCaptures` captures wait for an upload in an isolate. Its uploads make no span and carry no trace header.
 
 ## Your own data
 
@@ -176,7 +179,9 @@ RequestScope.current?.setUser(SentryUser(id: '42'));
 RequestScope.current?.addBreadcrumb(Breadcrumb(message: 'coupon applied'));
 ```
 
-Do not use `Sentry.configureScope` for data of one request. The scope of Sentry is shared by all requests of an isolate. If you set data there anyway, for example a breadcrumb at start-up, each event gets it first. The data of the request comes after it, and the user and the tags of the request win.
+Do not use `Sentry.configureScope` for data of one request. The scope of Sentry is shared by all requests of an isolate. If you set data there anyway, for example a breadcrumb at start-up, each event gets it first. The data of the request comes after it, and the user, the tags and the contexts of the request win.
+
+Inside a request, `Sentry.addBreadcrumb` and `scope.addBreadcrumb` put the breadcrumb on the request, not on the shared scope. A breadcrumb that you add outside a request is shared: each later error shows it. A tag, a user or a context that you set with `Sentry.configureScope` inside a request is also shared. Use `RequestScope.current` for it.
 
 `setContext` takes a list of `ContextField` values:
 
@@ -191,3 +196,27 @@ After the response is sent, the scope lets go of the request. An event that come
 ## A change in the `sentry` package
 
 `dox_sentry` uses a small number of members that the `sentry` package marks as internal. They are all in `lib/src/sentry_internals.dart`, and its header lists them. A test of 200 requests at the same time and a weekly CI job with the newest `sentry` show early when a new version of `sentry` breaks one of them.
+
+## Your own cleaning
+
+To remove or change data before it leaves the app, extend `SentryScrubber` and give it to the config:
+
+```dart
+class AppScrubber extends SentryScrubber {
+  const AppScrubber();
+
+  @override
+  SentryEvent? event(SentryEvent event) {
+    event.user = null;
+    return event;
+  }
+
+  @override
+  Breadcrumb? breadcrumb(Breadcrumb breadcrumb) =>
+      breadcrumb.category == 'cache.get' ? null : breadcrumb;
+}
+
+SentryConfig sentryConfig = SentryConfig.fromEnv(scrubber: const AppScrubber());
+```
+
+Each method gets one item and gives back the item to send, or `null` to drop it. The methods are `event` (an error), `transaction`, `log` and `breadcrumb`. The breadcrumbs of the sources of `dox_sentry` and the ones that your code adds are all cleaned.
