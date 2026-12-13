@@ -53,7 +53,7 @@ SENTRY_RELEASE=my-app@1.0.0
 SENTRY_TRACES_SAMPLE_RATE=0.1
 ```
 
-The provider runs `Sentry.init` in each isolate of the web server. At shutdown it sends what waits, for a maximum of 5 seconds, and closes Sentry.
+The provider runs `Sentry.init` in each isolate of the web server. At shutdown it sends what waits and closes Sentry, which also flushes the logs. The whole shutdown takes a maximum of `shutdownTimeout` (5 seconds). What is not sent by then is lost.
 
 ### The `.env` keys
 
@@ -92,10 +92,10 @@ The provider runs `Sentry.init` in each isolate of the web server. At shutdown i
 | `captureQueryText` | `bool` | `true` | Sends the SQL text of each query, if the text is safe. Refer to [What is never sent](#what-is-never-sent). |
 | `hiddenQueryKeys` | `List<String>` | `UrlMask.defaultHiddenKeys` | The query fields of a URL whose values are sent as `REDACTED`. |
 | `hiddenKeyPrefixes` | `List<String>` | `session:`, `rate_limit:`, `auth:throttle:` | A cache key with one of these parts is sent up to the end of the part, then `REDACTED`. |
-| `maxQueueSize` | `int` | `1000` | The number of captures that can wait for a send. The Sentry SDK drops a capture past 30, with no sign. |
+| `maxQueueSize` | `int` | `1000` | The length of the queue of `Sentry.captureException`, `captureEvent` and `captureMessage`, which your own code can call. The Sentry SDK drops a capture of these past 30 that are in flight, with no sign. The errors that `dox_sentry` captures have no queue limit. |
 | `maxBreadcrumbs` | `int` | `100` | The maximum number of breadcrumbs of one request. |
 | `sendTimeout` | `Duration` | 10 seconds | The time limit of one upload to Sentry. |
-| `shutdownTimeout` | `Duration` | 5 seconds | The time that the shutdown waits for captures that are not sent. |
+| `shutdownTimeout` | `Duration` | 5 seconds | The maximum time of the whole shutdown: the wait for captures that are not sent, and the flush of the logs. |
 | `transport` | `Transport?` | `null` | Replaces the upload of the SDK, for example in tests. |
 
 ### `SentryInstruments`
@@ -147,14 +147,23 @@ The message of an exception is sent. Sentry shows it, and it is the main use of 
 
 With the default rate of 0, `dox_sentry` sends errors and logs, and no transaction. This costs almost nothing.
 
-A transaction costs time and memory for each request. A sampled request costs approximately 40 microseconds more, and a request that is not sampled costs approximately 6 microseconds more, on a laptop in a test of one request at a time. For a busy app, set `SENTRY_TRACES_SAMPLE_RATE` to a value from 0.01 to 0.1. Measure your own app.
+A transaction costs time and memory for each request. `tool/bench.dart` measures one request with 3 recorded calls (queries or cache calls), in one process, with no network and no encoding of the envelope. On a laptop, with AOT, it gave these numbers:
+
+| Rate | Time for each request | More than no `dox_sentry` |
+| --- | --- | --- |
+| off (the body only) | 0.37 µs | none |
+| 0 (errors only) | 0.85 µs | 0.5 µs |
+| 0.1 (the average of all requests) | 2.8 µs | 2.4 µs |
+| 1 | 19 µs | 19 µs |
+
+At rate 0.1, the 10 percent of requests that are sampled pay most of the cost. Sending the envelope, which is encoding and the network, is not in these numbers. For a busy app, set `SENTRY_TRACES_SAMPLE_RATE` to a value from 0.01 to 0.1. Measure your own app.
 
 `dox_sentry` decides the sampling before Sentry builds a transaction. A request that is not sampled builds no tracer. A caller that sends `sentry-trace` or `traceparent` with the sampled flag keeps its decision, if the rate is more than 0.
 
 ## Cost
 
 - Sentry bills for events, transactions, spans and logs. Each log line of Dox is a Sentry log. Set `SENTRY_ENABLE_LOGS=false` if you do not want them.
-- A request with errors only (rate 0) makes a scope and a trace ID. Each query, cache call and Redis command also makes a breadcrumb. Turn a source off with `SentryInstruments` if you do not need it.
+- A request with errors only (rate 0) makes a zone and a small object. The Sentry scope and the trace ID are made only when an error, a tag, a log line or an outgoing call needs them. Each query, cache call and Redis command keeps a small record for the breadcrumbs, at most `maxBreadcrumbs`. Turn a source off with `SentryInstruments` if you do not need it.
 - Each isolate has its own Sentry client and its own upload queue. `dox_sentry` sends with the native HTTP client of `dox_http_client`. Its uploads make no span and carry no trace header.
 
 ## Your own data
@@ -167,8 +176,18 @@ RequestScope.current?.setUser(SentryUser(id: '42'));
 RequestScope.current?.addBreadcrumb(Breadcrumb(message: 'coupon applied'));
 ```
 
-Do not use `Sentry.configureScope` for data of one request. The scope of Sentry is shared by all requests of an isolate.
+Do not use `Sentry.configureScope` for data of one request. The scope of Sentry is shared by all requests of an isolate. If you set data there anyway, for example a breadcrumb at start-up, each event gets it first. The data of the request comes after it, and the user and the tags of the request win.
+
+`setContext` takes a list of `ContextField` values:
+
+```dart
+RequestScope.current?.setContext('order', <ContextField>[
+  ContextField('id', '42'),
+]);
+```
+
+After the response is sent, the scope lets go of the request. An event that comes later (for example from work after the response) has the method of the request, and no URL.
 
 ## A change in the `sentry` package
 
-`dox_sentry` uses a small number of members that the `sentry` package marks as internal. They are all in `lib/src/sentry_internals.dart`. A test of 200 requests at the same time and a weekly CI job with the newest `sentry` show early when a new version of `sentry` breaks one of them.
+`dox_sentry` uses a small number of members that the `sentry` package marks as internal. They are all in `lib/src/sentry_internals.dart`, and its header lists them. A test of 200 requests at the same time and a weekly CI job with the newest `sentry` show early when a new version of `sentry` breaks one of them.

@@ -12,6 +12,11 @@ First version.
 - New: a span and a breadcrumb for each SQL query, cache call, Redis command, outgoing HTTP request, render, email and notification. A transaction for each job run of `dox_queue` and each task run of `dox_scheduler`, with their errors. `SentryInstruments` turns each source on or off.
 - New: a request continues the trace of `sentry-trace` or `traceparent`. A call of `dox_http_client` sends `sentry-trace`, `baggage` and `traceparent`. Needs `dox_http_client` 0.0.8.
 - New: the uploads use `DoxSentryHttpClient`, the native client of `dox_http_client`, in the root zone. The uploads make no span, no breadcrumb and carry no trace header.
-- New: `maxQueueSize` is 1000 by default. The Sentry SDK drops a capture past 30 with no sign.
+- New: the errors that `dox_sentry` captures have no queue limit. `maxQueueSize` (default 1000) is the queue of the static `Sentry.captureException`, which drops a capture past 30 with no sign.
 - New: secrets stay in the app. The SQL text is sent only for a `SELECT`, `INSERT`, `UPDATE`, `DELETE` or `WITH` statement, and only if each part is on a fixed list. Secret query values in URLs and the secret part of cache keys become `REDACTED`.
-- New: at shutdown, `dox_sentry` waits a maximum of 5 seconds for captures that are not sent, then closes Sentry.
+- New: at shutdown, `dox_sentry` waits for captures that are not sent, then closes Sentry and flushes the logs. The whole shutdown takes a maximum of `shutdownTimeout` (5 seconds).
+- New: the data of a request comes after the shared scope of the isolate on each event: its breadcrumbs follow the shared ones (the newest `maxBreadcrumbs` are kept), and its user and tags win. The header of the error envelope has the trace of the request.
+- New: the scope and the trace ID of a request are made when something needs them. A request with no error costs approximately 0.5 microseconds at rate 0. A breadcrumb is a small record until an event needs it. The scope lets go of the `DoxRequest` when the request ends. `RequestScope.setContext` takes a list of `ContextField` values.
+- New: a trace header that is not valid is ignored (all-zero IDs, version `ff`, wrong length or characters).
+- New: a job that hits the worker timeout ends its transaction with `deadline_exceeded` and is an issue.
+- New: on SQLite, a double-quoted token is sent as a name only where a name stands. After an operator, in a list of values or as a function argument it may be a text, so the SQL text is not sent.
