@@ -16,6 +16,16 @@ class ContextField {
   final String value;
 }
 
+/// a copy of [b] that the scrubber can change
+Breadcrumb copyCrumb(Breadcrumb b) => Breadcrumb(
+  message: b.message,
+  timestamp: b.timestamp,
+  category: b.category,
+  data: b.data == null ? null : Map<String, dynamic>.of(b.data!),
+  level: b.level,
+  type: b.type,
+);
+
 /// A breadcrumb that waits: a plain record, made into a `Breadcrumb` only
 /// when an event needs it. Not for app code.
 class CrumbRecord {
@@ -87,10 +97,14 @@ class RequestScope {
     this.sampled,
     this._sampleRand,
     this._name,
+    this.scrubber = const SentryScrubber(),
   }) : _request = request,
        _method = request?.method;
 
   final SentryOptions _options;
+
+  /// cleans the breadcrumbs that the code adds to this request
+  final SentryScrubber scrubber;
   final SentryId? _incomingTraceId;
   final double? _sampleRand;
   final String? _name;
@@ -149,6 +163,13 @@ class RequestScope {
   /// true when the transaction was finished
   bool ended = false;
 
+  /// about how many bytes the spans of this request hold (their texts and
+  /// a fixed part for each); for the limit of the captures that wait
+  int spanBytes = 0;
+
+  /// how many breadcrumbs wait on this request
+  int get crumbCount => _crumbs?.length ?? 0;
+
   static final Object _key = Object();
 
   /// the scope of the request that runs now, or null
@@ -166,8 +187,7 @@ class RequestScope {
   void setUser(SentryUser? user) => unawaited(scope.setUser(user));
 
   /// A breadcrumb on the events of this request.
-  void addBreadcrumb(Breadcrumb breadcrumb) =>
-      _add(CrumbRecord.ready(breadcrumb));
+  void addBreadcrumb(Breadcrumb breadcrumb) => keepCrumb(breadcrumb);
 
   /// A context (a block of fields) on the events of this request.
   void setContext(String key, List<ContextField> fields) {
@@ -207,7 +227,10 @@ class RequestScope {
   List<Breadcrumb> breadcrumbsFor(SentryScrubber scrubber) {
     List<Breadcrumb> out = <Breadcrumb>[];
     for (CrumbRecord r in _crumbs ?? const <CrumbRecord>[]) {
-      Breadcrumb? b = scrubber.breadcrumb(r.toBreadcrumb());
+      // a breadcrumb that the app added was cleaned when it came
+      Breadcrumb? ready = r.ready;
+      Breadcrumb? b =
+          ready ?? ScrubGuard.breadcrumb(scrubber, r.toBreadcrumb());
       if (b != null) out.add(b);
     }
     return out;
@@ -216,7 +239,12 @@ class RequestScope {
   /// A breadcrumb that the app gave to the scope of Sentry, inside this
   /// request (`Sentry.addBreadcrumb`, `scope.addBreadcrumb`): it belongs to
   /// the request. Not for app code.
-  void keepCrumb(Breadcrumb breadcrumb) => _add(CrumbRecord.ready(breadcrumb));
+  void keepCrumb(Breadcrumb breadcrumb) {
+    // a copy: the object of the app is not changed by the scrubber, and
+    // when the app adds the same object again, it is a new breadcrumb
+    Breadcrumb? kept = ScrubGuard.breadcrumb(scrubber, copyCrumb(breadcrumb));
+    if (kept != null) _add(CrumbRecord.ready(kept));
+  }
 
   /// The request data of an event: the method and the URL, with the secret
   /// values of the query hidden. No header, no cookie, no body. After the
@@ -338,6 +366,9 @@ class BreadcrumbRouter {
   /// the breadcrumbs that went on the shared scope. The hub makes a copy of
   /// that scope for each capture, and adds these to the copy: they must go
   /// on there, not into the request that makes the capture.
+  ///
+  /// The mark is on a copy that the shared scope keeps, never on the object
+  /// of the app: the app can add the same object again, inside a request.
   static final Expando<bool> _shared = Expando<bool>('dox_sentry shared crumb');
 
   Breadcrumb? route(Breadcrumb? breadcrumb, Hint hint) {
@@ -345,12 +376,13 @@ class BreadcrumbRouter {
     if (_shared[breadcrumb] == true) return breadcrumb;
     RequestScope? rs = RequestScope.current;
     if (rs != null) {
+      // the request cleans it, and keeps a copy
       rs.keepCrumb(breadcrumb);
-      // the request scrubs it when an event takes it
       return null;
     }
-    Breadcrumb? kept = _scrubber.breadcrumb(breadcrumb);
-    if (kept != null) _shared[kept] = true;
+    Breadcrumb? kept = ScrubGuard.breadcrumb(_scrubber, copyCrumb(breadcrumb));
+    if (kept == null) return null;
+    _shared[kept] = true;
     return kept;
   }
 }

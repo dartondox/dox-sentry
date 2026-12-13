@@ -4,6 +4,7 @@ import 'package:dox_core/dox_core.dart' show DoxRequest;
 import 'package:sentry/sentry.dart';
 
 import 'incoming_trace.dart';
+import 'pending_captures.dart';
 import 'request_scope.dart';
 import 'sentry_internals.dart';
 import 'sentry_host.dart';
@@ -47,6 +48,7 @@ class TransactionRunner {
       sampleRand: rate > 0 ? rand : null,
       // an error of a request that is not sampled has this name too
       name: name,
+      scrubber: _runtime.config.scrubber,
     );
     rs.baggage = incoming?.baggage;
     if (!sampled) return rs;
@@ -87,7 +89,9 @@ class TransactionRunner {
     rs.releaseRequest(_runtime.urlMask, keepInfo: tx != null);
     if (tx == null) return;
     // each capture holds its transaction until the upload ends: a limit
-    if (!_runtime.pending.admit()) return;
+    // a transaction holds its spans: about their size
+    int bytes = 4096 + rs.spanBytes;
+    if (!_runtime.pending.admit(CaptureKind.transaction, bytes: bytes)) return;
     if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);
     SpanStatus finalStatus =
         status ??
@@ -96,6 +100,10 @@ class TransactionRunner {
             : httpStatus == null
             ? SpanStatus.ok()
             : SpanStatus.fromHttpStatusCode(httpStatus));
-    _runtime.pending.add(tx.finish(status: finalStatus));
+    _runtime.pending.add(
+      CaptureKind.transaction,
+      tx.finish(status: finalStatus),
+      bytes: bytes,
+    );
   }
 }

@@ -1,44 +1,76 @@
 import 'dart:async';
 import 'dart:io';
 
+/// What a capture is, for its own limit.
+enum CaptureKind { error, transaction }
+
 /// The captures that are not sent yet. The shutdown waits for them (a
 /// limited time) before it closes Sentry, which closes the HTTP client.
 ///
-/// Each one holds its event in memory until the upload ends. So there is
-/// a limit: [admit] says no past [max], counts the drop and writes one
-/// line to [warnings], at most once for each [warnEvery].
+/// Each one holds its event in memory until the upload ends. So there are
+/// limits: errors and transactions each have a count of their own, so a
+/// flood of transactions never makes an error drop, and both share a limit
+/// of bytes (an estimate: a transaction with many long spans is big).
+/// [admit] says no past a limit, counts the drop and writes one line to
+/// [warnings], at most once for each [warnEvery].
 class PendingCaptures {
-  PendingCaptures(
-    this.max, {
+  PendingCaptures({
+    required this.maxErrors,
+    required this.maxTransactions,
+    required this.maxBytes,
     StringSink? warnings,
     this.warnEvery = const Duration(minutes: 1),
   }) : _warnings = warnings ?? stderr;
 
-  final int max;
+  final int maxErrors;
+  final int maxTransactions;
+  final int maxBytes;
   final Duration warnEvery;
   final StringSink _warnings;
   final Set<Future<Object?>> _set = <Future<Object?>>{};
 
+  int _errors = 0;
+  int _transactions = 0;
+
+  /// the estimated bytes of the captures that wait
+  int bytes = 0;
+
   /// how many captures were dropped, in all
-  int dropped = 0;
+  int get dropped => droppedErrors + droppedTransactions;
+
+  int droppedErrors = 0;
+  int droppedTransactions = 0;
 
   int _notTold = 0;
   Stopwatch? _sinceWarning;
 
+  /// the captures that wait, of both kinds
   int get length => _set.length;
 
-  /// true when one more capture can start. Else the drop is counted.
-  bool admit() {
-    if (_set.length < max) return true;
-    dropped++;
+  int lengthOf(CaptureKind kind) =>
+      kind == CaptureKind.error ? _errors : _transactions;
+
+  /// true when one more capture of [kind], of about [bytes] bytes, can
+  /// start. Else the drop is counted.
+  bool admit(CaptureKind kind, {int bytes = 0}) {
+    bool error = kind == CaptureKind.error;
+    int max = error ? maxErrors : maxTransactions;
+    if (lengthOf(kind) < max && this.bytes + bytes <= maxBytes) return true;
+    if (error) {
+      droppedErrors++;
+    } else {
+      droppedTransactions++;
+    }
     _notTold++;
     Stopwatch? since = _sinceWarning;
     if (since == null || since.elapsed >= warnEvery) {
       _sinceWarning = Stopwatch()..start();
       try {
         _warnings.writeln(
-          '[dox_sentry] $max captures wait for Sentry: $_notTold dropped '
-          '($dropped in all). Is Sentry reachable?',
+          '[dox_sentry] captures wait for Sentry ($_errors errors, '
+          '$_transactions transactions, about ${this.bytes} bytes): '
+          '$_notTold dropped ($droppedErrors errors and '
+          '$droppedTransactions transactions in all). Is Sentry reachable?',
         );
       } catch (_) {
         // stderr closed
@@ -48,14 +80,28 @@ class PendingCaptures {
     return false;
   }
 
-  /// remember [capture] until it is done; it never throws here
-  void add(Future<Object?> capture) {
+  /// remember [capture] of [kind] and [bytes] until it is done; it never
+  /// throws here
+  void add(CaptureKind kind, Future<Object?> capture, {int bytes = 0}) {
     _set.add(capture);
+    this.bytes += bytes;
+    if (kind == CaptureKind.error) {
+      _errors++;
+    } else {
+      _transactions++;
+    }
+    void done() {
+      if (!_set.remove(capture)) return;
+      this.bytes -= bytes;
+      if (kind == CaptureKind.error) {
+        _errors--;
+      } else {
+        _transactions--;
+      }
+    }
+
     unawaited(
-      capture.then<void>(
-        (Object? _) => _set.remove(capture),
-        onError: (Object _) => _set.remove(capture),
-      ),
+      capture.then<void>((Object? _) => done(), onError: (Object _) => done()),
     );
   }
 

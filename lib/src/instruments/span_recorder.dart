@@ -46,6 +46,7 @@ class SpanRecorder {
         description: description,
         startTimestamp: start,
       );
+      rs.spanBytes += 512 + description.length;
       data?.call().forEach(child.setData);
       unawaited(
         child.finish(

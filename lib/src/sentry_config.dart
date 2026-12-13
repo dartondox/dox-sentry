@@ -82,7 +82,9 @@ class SentryConfig {
     this.hiddenQueryKeys = UrlMask.defaultHiddenKeys,
     this.hiddenKeyPrefixes = KeyMask.defaultPrefixes,
     this.maxQueueSize = 1000,
-    this.maxPendingCaptures = 1000,
+    this.maxPendingErrors = 1000,
+    this.maxPendingTransactions = 200,
+    this.maxPendingBytes = 64 * 1024 * 1024,
     this.maxBreadcrumbs = 100,
     this.sendTimeout = const Duration(seconds: 10),
     this.shutdownTimeout = const Duration(seconds: 5),
@@ -103,13 +105,9 @@ class SentryConfig {
         'must be 1 or more',
       );
     }
-    if (maxPendingCaptures < 1) {
-      throw ArgumentError.value(
-        maxPendingCaptures,
-        'maxPendingCaptures',
-        'must be 1 or more',
-      );
-    }
+    _atLeast1(maxPendingErrors, 'maxPendingErrors');
+    _atLeast1(maxPendingTransactions, 'maxPendingTransactions');
+    _atLeast1(maxPendingBytes, 'maxPendingBytes');
     if (maxBreadcrumbs < 0) {
       throw ArgumentError.value(maxBreadcrumbs, 'maxBreadcrumbs', 'negative');
     }
@@ -149,7 +147,9 @@ class SentryConfig {
     List<String> hiddenQueryKeys = UrlMask.defaultHiddenKeys,
     List<String> hiddenKeyPrefixes = KeyMask.defaultPrefixes,
     int maxQueueSize = 1000,
-    int maxPendingCaptures = 1000,
+    int maxPendingErrors = 1000,
+    int maxPendingTransactions = 200,
+    int maxPendingBytes = 64 * 1024 * 1024,
     int maxBreadcrumbs = 100,
     Duration sendTimeout = const Duration(seconds: 10),
     Duration shutdownTimeout = const Duration(seconds: 5),
@@ -175,13 +175,21 @@ class SentryConfig {
       hiddenQueryKeys: hiddenQueryKeys,
       hiddenKeyPrefixes: hiddenKeyPrefixes,
       maxQueueSize: maxQueueSize,
-      maxPendingCaptures: maxPendingCaptures,
+      maxPendingErrors: maxPendingErrors,
+      maxPendingTransactions: maxPendingTransactions,
+      maxPendingBytes: maxPendingBytes,
       maxBreadcrumbs: maxBreadcrumbs,
       sendTimeout: sendTimeout,
       shutdownTimeout: shutdownTimeout,
       transport: transport,
       scrubber: scrubber,
     );
+  }
+
+  static void _atLeast1(int value, String name) {
+    if (value < 1) {
+      throw ArgumentError.value(value, name, 'must be 1 or more');
+    }
   }
 
   static double _rate(EnvReader read, StringSink warn) {
@@ -281,15 +289,27 @@ class SentryConfig {
   /// your own code can call. The SDK drops a capture of these past this
   /// number that are in flight, with no sign. Its own default is 30; the
   /// default here is 1000. The errors that dox_sentry captures itself do
-  /// not use this queue: [maxPendingCaptures] limits them.
+  /// not use this queue: [maxPendingErrors] limits them.
   final int maxQueueSize;
 
-  /// The most captures (errors and transactions that dox_sentry sends) that
-  /// are not sent yet in one isolate. Each holds its event in memory until
-  /// the upload ends, so a Sentry that does not answer would fill the
-  /// memory. Past this number a capture is dropped and counted, and one
-  /// line on stderr tells it, at most once a minute.
-  final int maxPendingCaptures;
+  /// The most errors that dox_sentry sends and that are not sent yet in
+  /// one isolate. Each holds its event in memory until the upload ends, so
+  /// a Sentry that does not answer would fill the memory. Past the limit an
+  /// error is dropped and counted, and one line on stderr tells it, at most
+  /// once a minute. Transactions have their own limit, so they never make
+  /// an error drop.
+  final int maxPendingErrors;
+
+  /// The most transactions that are not sent yet in one isolate. A
+  /// transaction can hold many spans, so this is lower than
+  /// [maxPendingErrors].
+  final int maxPendingTransactions;
+
+  /// The most bytes of all the captures that wait in one isolate. It is an
+  /// estimate (the texts of the error and of the spans, and a fixed part
+  /// for each capture), not the exact memory. Past it a capture is dropped
+  /// and counted. The default is 64 MiB.
+  final int maxPendingBytes;
 
   /// the most breadcrumbs of one request
   final int maxBreadcrumbs;

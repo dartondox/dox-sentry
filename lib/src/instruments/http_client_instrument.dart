@@ -96,6 +96,7 @@ class HttpClientInstrument extends Instrument {
       }
     }
     ISentrySpan? tx = rs.span;
+    if (tx != null) rs.spanBytes += 512 + url.toString().length;
     ISentrySpan? child = tx?.startChild(
       'http.client',
       description: '$method ${_host.urlMask.url(url.toString())}',

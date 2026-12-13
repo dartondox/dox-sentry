@@ -21,7 +21,9 @@ SentryConfig testConfig(
   int maxQueueSize = 1000,
   bool propagateTraceparent = true,
   int maxBreadcrumbs = 100,
-  int maxPendingCaptures = 1000,
+  int maxPendingErrors = 1000,
+  int maxPendingTransactions = 200,
+  int maxPendingBytes = 64 * 1024 * 1024,
   SentryScrubber scrubber = const SentryScrubber(),
 }) {
   return SentryConfig(
@@ -36,7 +38,9 @@ SentryConfig testConfig(
     maxQueueSize: maxQueueSize,
     propagateTraceparent: propagateTraceparent,
     maxBreadcrumbs: maxBreadcrumbs,
-    maxPendingCaptures: maxPendingCaptures,
+    maxPendingErrors: maxPendingErrors,
+    maxPendingTransactions: maxPendingTransactions,
+    maxPendingBytes: maxPendingBytes,
     scrubber: scrubber,
     transport: transport,
   );

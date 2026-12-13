@@ -19,6 +19,8 @@ class SentryHost {
   final UrlMask urlMask;
   final KeyMask keyMask;
   late final PendingCaptures pending = PendingCaptures(
-    config.maxPendingCaptures,
+    maxErrors: config.maxPendingErrors,
+    maxTransactions: config.maxPendingTransactions,
+    maxBytes: config.maxPendingBytes,
   );
 }

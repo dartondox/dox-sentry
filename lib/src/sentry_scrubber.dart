@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:sentry/sentry.dart';
 
 /// Your own cleaning of what dox_sentry sends. Extend it and give it to
@@ -36,4 +38,35 @@ class SentryScrubber {
 
   /// a breadcrumb, when an event or a request takes it
   Breadcrumb? breadcrumb(Breadcrumb breadcrumb) => breadcrumb;
+}
+
+/// Runs the breadcrumb method of a scrubber so that a scrubber that throws
+/// drops only that breadcrumb, never the error that takes it. One line on
+/// stderr tells it, at most once a minute. The methods for events,
+/// transactions and logs are not guarded: when one throws, the SDK drops
+/// that item (the safe side). Not for app code.
+class ScrubGuard {
+  const ScrubGuard._();
+
+  static Stopwatch? _since;
+
+  static Breadcrumb? breadcrumb(SentryScrubber scrubber, Breadcrumb crumb) {
+    try {
+      return scrubber.breadcrumb(crumb);
+    } catch (error) {
+      Stopwatch? since = _since;
+      if (since == null || since.elapsed >= const Duration(minutes: 1)) {
+        _since = Stopwatch()..start();
+        try {
+          stderr.writeln(
+            '[dox_sentry] SentryScrubber.breadcrumb threw: $error. The '
+            'breadcrumb is dropped.',
+          );
+        } catch (_) {
+          // stderr closed
+        }
+      }
+      return null;
+    }
+  }
 }

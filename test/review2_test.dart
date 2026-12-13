@@ -110,10 +110,10 @@ void main() {
   });
 
   group('the captures that wait for an upload have a limit', () {
-    test('past maxPendingCaptures an error is dropped and counted', () async {
+    test('past maxPendingErrors an error is dropped and counted', () async {
       HangTransport t = HangTransport();
       SentryProvider p = SentryProvider(
-        testConfig(t, rate: 0, maxPendingCaptures: 10),
+        testConfig(t, rate: 0, maxPendingErrors: 10),
       );
       await p.setup();
       for (int i = 0; i < 50; i++) {
@@ -130,11 +130,16 @@ void main() {
 
     test('one line a minute tells the drops', () {
       Sink sink = Sink();
-      PendingCaptures p = PendingCaptures(1, warnings: sink);
-      p.add(Completer<void>().future);
-      expect(p.admit(), isFalse);
-      expect(p.admit(), isFalse);
-      expect(p.admit(), isFalse);
+      PendingCaptures p = PendingCaptures(
+        maxErrors: 1,
+        maxTransactions: 1,
+        maxBytes: 1 << 20,
+        warnings: sink,
+      );
+      p.add(CaptureKind.error, Completer<void>().future);
+      expect(p.admit(CaptureKind.error), isFalse);
+      expect(p.admit(CaptureKind.error), isFalse);
+      expect(p.admit(CaptureKind.error), isFalse);
       expect(p.dropped, 3);
       List<String> lines = '${sink.lines}'.trim().split('\n');
       expect(lines, hasLength(1));
@@ -142,18 +147,25 @@ void main() {
       // with no wait between the lines, each drop tells
       Sink loud = Sink();
       PendingCaptures q = PendingCaptures(
-        1,
+        maxErrors: 1,
+        maxTransactions: 1,
+        maxBytes: 1 << 20,
         warnings: loud,
         warnEvery: Duration.zero,
       );
-      q.add(Completer<void>().future);
-      q.admit();
-      q.admit();
+      q.add(CaptureKind.error, Completer<void>().future);
+      q.admit(CaptureKind.error);
+      q.admit(CaptureKind.error);
       expect('${loud.lines}'.trim().split('\n'), hasLength(2));
     });
 
     test('a bad limit throws', () {
-      expect(() => SentryConfig(maxPendingCaptures: 0), throwsArgumentError);
+      expect(() => SentryConfig(maxPendingErrors: 0), throwsArgumentError);
+      expect(
+        () => SentryConfig(maxPendingTransactions: 0),
+        throwsArgumentError,
+      );
+      expect(() => SentryConfig(maxPendingBytes: 0), throwsArgumentError);
     });
   });
 
@@ -317,6 +329,7 @@ void main() {
         p.host!.options,
         sampled: true,
         name: 'GET /x',
+        scrubber: const CleaningScrubber(),
       );
       rs.setUser(SentryUser(id: 'u1', email: 'a@x'));
       rs.setTag('drop_me', 'secret');
