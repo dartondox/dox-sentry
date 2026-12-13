@@ -156,6 +156,8 @@ void main() {
       'UPDATE "t" SET "k" = "k"',
       'UPDATE "t" SET "k" = "sk_live" + @n',
       'SELECT * FROM "json_each"("hunter2")',
+      'SELECT * FROM t WHERE "a" = datetime("hunter2")',
+      'SELECT datetime("hunter2") FROM t',
       'SELECT * FROM t ORDER BY "coalesce"("a", "hunter2")',
       'SELECT * FROM t WINDOW w AS (PARTITION BY "hunter2")',
       'SELECT * FROM t ORDER BY a, "x" OVER (PARTITION BY "hunter2")',
@@ -179,6 +181,9 @@ void main() {
       'SELECT sum("hunter2") FROM t',
       'SELECT * FROM t WHERE "a" = date("hunter2")',
       'SELECT "hunter2" FROM t',
+      'INSERT INTO "t" ("a") VALUES (@a) RETURNING "hunter2"',
+      'UPDATE "t" SET "a" = @a RETURNING "hunter2"',
+      'DELETE FROM "t" WHERE "id" = @id RETURNING "hunter2"',
       'SELECT * FROM t ORDER BY "hunter2"',
       'SELECT a as "hunter2" FROM t',
     ]) {

@@ -284,15 +284,18 @@ class SqlText {
 /// - the only argument of `sum`, `avg`, `min`, `max`, `date` or `time`
 /// - the left side of a comparison (after `WHERE`, `AND`, `OR`, `ON`,
 ///   `HAVING`, `SET`, `NOT`, `WHEN` or `(`) when the right side has the
-///   shape of the builder: a placeholder, a number, `NULL`, a list in
+///   shape of the builder: a placeholder (not a number), `NULL`, a list in
 ///   `IN`, `date(...)`, `time(...)`, or a name
 /// - the right side of a comparison, when it is a name: both sides have a
 ///   table (`"a"."id" = "b"."a_id"`), or it is `excluded."col"`, or it is
-///   the name of the left side (`"age" = "age" + @n`)
+///   the increment of a `SET` (`SET "age" = "age" + @n`), and only there
 ///
-/// Known limits: in the list after `SELECT`, after `ORDER BY` or `GROUP BY`
-/// and after `AS`, a name and a text look the same, so `SELECT "abc" FROM t`
-/// is sent. The unqualified `whereColumn('a', 'b')` is withheld.
+/// Known limits, because the query builder writes the same and a name and
+/// a text look the same: the left side of a comparison with a placeholder
+/// (`WHERE "abc" = @p0`) or with `NULL`; the only argument of `sum`, `avg`,
+/// `min`, `max`, `date` or `time`; the list after `SELECT`; the list after
+/// `RETURNING`; the list after `ORDER BY` or `GROUP BY`; and the name after
+/// `AS`. The unqualified `whereColumn('a', 'b')` is withheld.
 class _SqliteNames {
   final List<_Tok> _t = <_Tok>[];
 
@@ -342,7 +345,6 @@ class _SqliteNames {
     'max',
     'date',
     'time',
-    'datetime',
   };
 
   static const String _ops = '=<>!';
@@ -593,7 +595,7 @@ class _SqliteNames {
     if (r.kind == _val || r.kind == _dq) return true;
     if (r.kind == _word) {
       if (r.text == 'null') return true;
-      if (r.text == 'date' || r.text == 'time' || r.text == 'datetime') {
+      if (r.text == 'date' || r.text == 'time') {
         return _is(j + 1, _punct, '(');
       }
       // `excluded."col"` of an upsert; a backtick name is never a text
