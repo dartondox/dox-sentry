@@ -7,6 +7,7 @@ import 'package:dox_scheduler/dox_scheduler.dart';
 import 'package:dox_view/dox_view.dart';
 import 'package:ioredis/ioredis.dart';
 import 'package:dox_sentry/dox_sentry.dart';
+import 'package:dox_sentry/src/sentry_provider.dart' show SentryProviderHost;
 import 'package:sentry/sentry.dart';
 import 'package:test/test.dart';
 

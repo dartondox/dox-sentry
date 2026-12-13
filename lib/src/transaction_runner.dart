@@ -77,6 +77,26 @@ class TransactionRunner {
     return rs;
   }
 
+  /// The size of the transaction of [rs] that is known when it ends, in
+  /// bytes. The root: what the options write (release, ..., the `sdk` field
+  /// once, as the base has it, and once more, as the envelope has it twice),
+  /// the name (also in the header of the envelope), and the trace context.
+  /// Then the spans that were counted when they were made, the fields of
+  /// the scopes and the request (measured now), and the attachments that a
+  /// transaction sends.
+  static int sizeOf(SentryHost host, RequestScope rs) {
+    Scope shared = host.hub.scope;
+    return host.envelopeBase() +
+        host.sdkBytes +
+        2 * SizeEstimate.jsonText(rs.name ?? '') +
+        1024 +
+        rs.spanBytes +
+        rs.fieldBytes(host.urlMask, host.contextSizes) +
+        SizeEstimate.scopeFieldBytes(shared) +
+        host.contextSizes.shared(shared, SizeEstimate.contextBytes) +
+        SizeEstimate.transactionAttachmentBytes(shared);
+  }
+
   /// Ends the transaction of [rs]: the status, then the send. Call it
   /// inside the zone of [rs], so the transaction gets the scope of the
   /// request. An error that was captured in the run makes `internal_error`.
@@ -94,21 +114,7 @@ class TransactionRunner {
     // The spans were counted when they were made; the fields of the scopes
     // (user, tags, contexts, extra, fingerprint) and the request are
     // measured now, once, with the attachments that a transaction sends.
-    Scope shared = _runtime.hub.scope;
-    // The root of the transaction: what the options write (release, ...,
-    // the `sdk` field), the name (also in the header of the envelope), and
-    // the trace context.
-    // The `sdk` field is in the body and in the header: base has it once.
-    int bytes =
-        _runtime.envelopeBase() +
-        _runtime.sdkBytes +
-        2 * SizeEstimate.jsonText(rs.name ?? '') +
-        1024 +
-        rs.spanBytes +
-        rs.fieldBytes(_runtime.urlMask, _runtime.contextSizes) +
-        SizeEstimate.scopeFieldBytes(shared) +
-        _runtime.contextSizes.shared(shared, SizeEstimate.contextBytes) +
-        SizeEstimate.transactionAttachmentBytes(shared);
+    int bytes = sizeOf(_runtime, rs);
     if (!_runtime.pending.admit(CaptureKind.transaction, bytes: bytes)) return;
     if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);
     SpanStatus finalStatus =

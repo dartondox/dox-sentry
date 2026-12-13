@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_sentry/dox_sentry.dart';
+import 'package:dox_sentry/src/sentry_provider.dart' show SentryProviderHost;
 import 'package:dox_sentry/src/instruments/span_recorder.dart';
 import 'package:dox_sentry/src/pending_captures.dart';
 import 'package:dox_sentry/src/transaction_runner.dart';

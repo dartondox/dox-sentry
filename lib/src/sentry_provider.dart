@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dox_core/dox_core.dart';
-import 'package:meta/meta.dart';
 import 'package:sentry/sentry.dart';
 
 import 'error_bridge.dart';
@@ -24,8 +23,8 @@ import 'sentry_host.dart';
 import 'sentry_http_client.dart';
 import 'pending_captures.dart';
 import 'sentry_scrubber.dart';
-import 'size_estimate.dart';
 import 'transaction_runner.dart';
+import 'size_estimate.dart';
 import 'url_mask.dart';
 import 'version.dart';
 
@@ -82,10 +81,6 @@ class SentryProvider extends DoxProvider {
     SentryRequestHook? hook = _active?._hook;
     return hook == null ? handle(req) : hook.around(req, handle);
   }
-
-  /// the host of this isolate; null when dox_sentry is off
-  @internal
-  SentryHost? get host => _host;
 
   @override
   Future<void> setup() async {
@@ -203,13 +198,28 @@ class SentryProvider extends DoxProvider {
   SentryTransaction? _countTransaction(SentryTransaction tx) {
     RequestScope? rs = RequestScope.current;
     if (rs == null) return tx;
-    CaptureTicket? ticket = transactionTickets[rs];
-    if (ticket == null || ticket.claimed) return tx;
+    // only the transaction of the request itself: its root span is the span
+    // of the request (a transaction that the app made is not ours)
     if (tx.contexts.trace?.spanId != rs.span?.context.spanId) return tx;
-    ticket.claimed = true;
     int extra = SizeEstimate.rootExtra(tx);
     // spans that dox_sentry did not make: the app started them
     if (tx.spans.length != rs.spanCount) extra += SizeEstimate.spansBytes(tx);
+    CaptureTicket? ticket = transactionTickets[rs];
+    if (ticket == null) {
+      // The app finished the transaction of the request before `end()`
+      // (`rs.span!.finish()`): there is no capture of ours that holds it.
+      // It is checked here against the count and the bytes of the limit,
+      // and dropped when it does not fit. It is not held: nothing tells when
+      // its upload ends.
+      SentryHost? host = _host;
+      if (host == null || rs.ended) return tx;
+      int bytes = TransactionRunner.sizeOf(host, rs) + extra;
+      return host.pending.admit(CaptureKind.transaction, bytes: bytes)
+          ? tx
+          : null;
+    }
+    if (ticket.claimed) return tx;
+    ticket.claimed = true;
     return ticket.grow(extra) ? tx : null;
   }
 
@@ -293,4 +303,11 @@ class SentryProvider extends DoxProvider {
         .catchError((Object _) {})
         .timeout(left.isNegative ? Duration.zero : left, onTimeout: () {});
   }
+}
+
+/// The host of the provider (its hub, options and counts). It is on an
+/// extension that the package does not export: its type is not public.
+extension SentryProviderHost on SentryProvider {
+  /// the host of this isolate; null when dox_sentry is off
+  SentryHost? get host => _host;
 }

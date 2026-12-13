@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:dox_core/dox_core.dart';
 import 'package:dox_sentry/dox_sentry.dart';
+import 'package:dox_sentry/src/sentry_provider.dart' show SentryProviderHost;
 import 'package:dox_sentry/src/error_bridge.dart';
 import 'package:dox_sentry/src/instruments/span_recorder.dart';
 import 'package:dox_sentry/src/pending_captures.dart';

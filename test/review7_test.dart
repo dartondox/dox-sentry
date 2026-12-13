@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:dox_http_client/dox_http_client.dart';
 import 'package:dox_sentry/dox_sentry.dart';
+import 'package:dox_sentry/src/sentry_provider.dart' show SentryProviderHost;
 import 'package:dox_sentry/src/error_bridge.dart';
 import 'package:dox_sentry/src/pending_captures.dart';
 import 'package:dox_sentry/src/size_estimate.dart';

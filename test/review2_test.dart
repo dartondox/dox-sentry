@@ -8,6 +8,7 @@ import 'package:dox_http_client/dox_http_client.dart';
 import 'package:dox_mailer/dox_mailer.dart'
     show Notification, NotificationChannel;
 import 'package:dox_sentry/dox_sentry.dart';
+import 'package:dox_sentry/src/sentry_provider.dart' show SentryProviderHost;
 import 'package:dox_sentry/src/incoming_trace.dart';
 import 'package:dox_sentry/src/pending_captures.dart';
 import 'package:sentry/sentry.dart';
