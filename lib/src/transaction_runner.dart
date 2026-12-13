@@ -1,0 +1,93 @@
+import 'dart:math';
+
+import 'package:dox_core/dox_core.dart' show DoxRequest;
+import 'package:sentry/sentry.dart';
+
+import 'incoming_trace.dart';
+import 'request_scope.dart';
+import 'sentry_internals.dart';
+import 'sentry_host.dart';
+
+/// Starts the scope and the transaction of a request, a job or a task, and
+/// ends them. dox_sentry decides the sampling here, before Sentry builds
+/// anything: a request that is not sampled builds no tracer.
+class TransactionRunner {
+  TransactionRunner(this._runtime, [this._internals = const SentryInternals()]);
+
+  final SentryHost _runtime;
+  final SentryInternals _internals;
+
+  static final Random _random = Random();
+
+  /// The scope of a new run. When it is sampled it has a transaction
+  /// ([RequestScope.span]); else it has the trace only. Rate 0 never makes
+  /// a transaction. [incoming] is the trace of the caller. The caller runs
+  /// its work with [RequestScope.run] and calls [end].
+  RequestScope begin({
+    required String name,
+    required String operation,
+    required SentryTransactionNameSource source,
+    IncomingTrace? incoming,
+    DoxRequest? request,
+  }) {
+    SentryOptions options = _runtime.options;
+    double rate = _runtime.config.tracesSampleRate;
+    SentryTraceHeader? parent = incoming?.header;
+    double rand = rate > 0 ? _random.nextDouble() : 0;
+    // rate 0: no transaction, also under a sampled caller; the flag of the
+    // caller still goes on in the headers of our calls
+    bool sampled = rate > 0 && (parent?.sampled ?? rand < rate);
+    RequestScope rs = RequestScope(options, request: request);
+    rs.traceId = _internals.prepare(
+      rs.scope,
+      traceId: parent?.traceId,
+      sampleRand: rate > 0 ? rand : null,
+      sampled: rate > 0 ? sampled : parent?.sampled,
+    );
+    rs.baggage = incoming?.baggage;
+    rs.sampled = rate > 0 ? sampled : parent?.sampled;
+    // an error of a request that is not sampled has this name too
+    rs.scope.transaction = name;
+    if (!sampled) return rs;
+    SentryTransactionContext context = parent == null
+        ? SentryTransactionContext(
+            name,
+            operation,
+            transactionNameSource: source,
+          )
+        : SentryTransactionContext.fromSentryTrace(
+            name,
+            operation,
+            parent,
+            baggage: incoming?.baggage,
+            options: options,
+            transactionNameSource: source,
+          );
+    context.samplingDecision = SentryTracesSamplingDecision(
+      true,
+      sampleRate: rate,
+      sampleRand: rand,
+    );
+    rs.span = _internals.startTransaction(_runtime.hub, rs.scope, context);
+    return rs;
+  }
+
+  /// Ends the transaction of [rs]: the status, then the send. Call it
+  /// inside the zone of [rs], so the transaction gets the scope of the
+  /// request. An error that was captured in the run makes `internal_error`.
+  void end(RequestScope rs, {int? httpStatus, SpanStatus? status}) {
+    ISentrySpan? tx = rs.span;
+    // the span stays on the scope: an error that is still being built
+    // links to it
+    if (tx == null || rs.ended) return;
+    rs.ended = true;
+    if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);
+    SpanStatus finalStatus = rs.failed
+        ? SpanStatus.internalError()
+        : status ??
+              (httpStatus == null
+                  ? SpanStatus.ok()
+                  : SpanStatus.fromHttpStatusCode(httpStatus));
+    _runtime.pending.add(tx.finish(status: finalStatus));
+  }
+}
