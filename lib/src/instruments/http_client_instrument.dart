@@ -97,13 +97,16 @@ class HttpClientInstrument extends Instrument {
       }
     }
     ISentrySpan? tx = rs.span;
+    // the description holds the masked URL, which can be longer than the
+    // URL (`token` becomes `token=REDACTED`): count the text that is sent
+    String description = '$method ${_host.urlMask.url(url.toString())}';
     if (tx != null) {
       rs.spanBytes +=
-          SizeEstimate.spanFixed + SizeEstimate.jsonText(url.toString()) + 256;
+          SizeEstimate.spanFixed + SizeEstimate.jsonText(description) + 256;
     }
     ISentrySpan? child = tx?.startChild(
       'http.client',
-      description: '$method ${_host.urlMask.url(url.toString())}',
+      description: description,
     );
     SentryTraceHeader trace =
         child?.toSentryTrace() ??

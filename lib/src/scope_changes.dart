@@ -41,22 +41,47 @@ class ScopeChanges implements ScopeObserver {
 
 /// The measured size of the contexts of scopes, with a cache that follows
 /// [ScopeChanges]. Not for app code.
+///
+/// `setContexts` keeps the object of the app by reference (a map, a
+/// `SentryApp`), and a change of that object later never reaches the
+/// observer. So the size of the contexts of the shared scope is measured
+/// again when the counter moves, and also when the kept value is older than
+/// [maxAge]: an edit in place is seen within that time. The scope of a
+/// request is measured at its end when any context was set since it was
+/// made.
 class ContextSizes {
-  ContextSizes(this._changes);
+  ContextSizes(this._changes, {Duration Function()? clock})
+    : clock = clock ?? _defaultClock();
+
+  /// how long the size of the shared contexts is kept
+  static const Duration maxAge = Duration(seconds: 1);
 
   final ScopeChanges _changes;
 
+  /// the time now, for the age of the kept size; a test gives its own
+  Duration Function() clock;
+
+  static Duration Function() _defaultClock() {
+    Stopwatch watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
+
   int _sharedVersion = -1;
   int _sharedBytes = 0;
+  Duration _sharedAt = Duration.zero;
 
   /// the size of a scope that no context was set on: the same for each one
   int? _freshBytes;
 
   /// the contexts of the shared scope of the isolate
   int shared(Scope scope, int Function(Scope) measure) {
-    if (_sharedVersion == _changes.contexts) return _sharedBytes;
+    Duration now = clock();
+    if (_sharedVersion == _changes.contexts && now - _sharedAt < maxAge) {
+      return _sharedBytes;
+    }
     _sharedBytes = measure(scope);
     _sharedVersion = _changes.contexts;
+    _sharedAt = now;
     return _sharedBytes;
   }
 
@@ -69,7 +94,4 @@ class ContextSizes {
     }
     return measure(scope);
   }
-
-  /// the number now, for a scope that is made now
-  int get version => _changes.contexts;
 }

@@ -94,14 +94,41 @@ class SizeEstimate {
     return sum;
   }
 
-  /// The exact UTF-8 length of [json] encoded as JSON; null when it can
-  /// not be encoded (a cycle).
+  /// The encoder of the SDK: a value that JSON can not write (a `Money`
+  /// object) becomes its `toString()`.
+  static final JsonUtf8Encoder _encoder = JsonUtf8Encoder(null, _fallback);
+
+  /// What the encoder writes for an object that it can not write: its
+  /// `toJson()` when it has one (a `SentryUser`, a context), else its
+  /// `toString()`. The SDK calls `toJson()` itself before it encodes; this
+  /// does the same for the objects that are measured before that.
+  static Object? _fallback(Object? o) {
+    if (o == null) return null;
+    try {
+      // ignore: avoid_dynamic_calls
+      return (o as dynamic).toJson();
+    } catch (_) {
+      return safeText(o);
+    }
+  }
+
+  /// The exact UTF-8 length of [json] as the SDK writes it, counted while
+  /// the encoder writes, with no copy of the bytes. Null when it can not be
+  /// encoded (a cycle); callers then count a safe upper bound and send.
   static int? jsonBytes(Object? json) {
     try {
-      return utf8Length(jsonEncode(json));
+      return _count(json);
     } catch (_) {
       return null;
     }
+  }
+
+  static int _count(Object? json) {
+    _CountingSink sink = _CountingSink();
+    Sink<Object?> input = _encoder.startChunkedConversion(sink);
+    input.add(json);
+    input.close();
+    return sink.length;
   }
 
   /// the JSON of the contexts of [scope] that are set. The list of runtimes
@@ -179,20 +206,22 @@ class SizeEstimate {
 
   /// The exact size of [event] as it will be sent: the UTF-8 length of its
   /// JSON, the bytes of each attachment of [shared] and of [hint], and
-  /// [envelopeFixed]. Null when the event can not be encoded.
-  static Future<int?> eventBytes(
+  /// [envelopeFixed]. An event that can not be encoded (the SDK will not
+  /// send it either) counts [unknownAttachment] for its JSON: measuring
+  /// never makes an event drop. An attachment with a loader that is not
+  /// ready (async) is read once to count it.
+  static Future<int> eventBytes(
     SentryEvent event,
     Iterable<SentryAttachment> shared,
     Hint hint,
   ) async {
-    int? json = jsonBytes(event.toJson());
-    if (json == null) return null;
-    int sum = json + envelopeFixed;
+    int sum = (jsonBytes(event.toJson()) ?? unknownAttachment) + envelopeFixed;
     for (SentryAttachment a in <SentryAttachment>[
       ...shared,
       ...hint.attachments,
     ]) {
       try {
+        // a loader that is ready gives its bytes at once
         sum += (await a.bytes).length + 512;
       } catch (_) {
         sum += unknownAttachment;
@@ -200,4 +229,15 @@ class SizeEstimate {
     }
     return sum;
   }
+}
+
+/// counts the bytes that an encoder writes
+class _CountingSink extends ByteConversionSinkBase {
+  int length = 0;
+
+  @override
+  void add(List<int> chunk) => length += chunk.length;
+
+  @override
+  void close() {}
 }

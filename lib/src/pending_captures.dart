@@ -12,6 +12,9 @@ class CaptureTicket {
   static final Object key = Object();
 
   int bytes = 0;
+
+  /// true when an event took the ticket: it counts for one event only
+  bool claimed = false;
 }
 
 /// The captures that are not sent yet. The shutdown waits for them (a
