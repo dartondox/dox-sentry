@@ -84,7 +84,8 @@ class SentryConfig {
     this.maxQueueSize = 1000,
     this.maxPendingErrors = 1000,
     this.maxPendingTransactions = 200,
-    this.maxPendingBytes = 64 * 1024 * 1024,
+    this.maxPendingErrorBytes = 64 * 1024 * 1024,
+    this.maxPendingTransactionBytes = 64 * 1024 * 1024,
     this.maxBreadcrumbs = 100,
     this.sendTimeout = const Duration(seconds: 10),
     this.shutdownTimeout = const Duration(seconds: 5),
@@ -107,7 +108,8 @@ class SentryConfig {
     }
     _atLeast1(maxPendingErrors, 'maxPendingErrors');
     _atLeast1(maxPendingTransactions, 'maxPendingTransactions');
-    _atLeast1(maxPendingBytes, 'maxPendingBytes');
+    _atLeast1(maxPendingErrorBytes, 'maxPendingErrorBytes');
+    _atLeast1(maxPendingTransactionBytes, 'maxPendingTransactionBytes');
     if (maxBreadcrumbs < 0) {
       throw ArgumentError.value(maxBreadcrumbs, 'maxBreadcrumbs', 'negative');
     }
@@ -149,7 +151,8 @@ class SentryConfig {
     int maxQueueSize = 1000,
     int maxPendingErrors = 1000,
     int maxPendingTransactions = 200,
-    int maxPendingBytes = 64 * 1024 * 1024,
+    int maxPendingErrorBytes = 64 * 1024 * 1024,
+    int maxPendingTransactionBytes = 64 * 1024 * 1024,
     int maxBreadcrumbs = 100,
     Duration sendTimeout = const Duration(seconds: 10),
     Duration shutdownTimeout = const Duration(seconds: 5),
@@ -177,7 +180,8 @@ class SentryConfig {
       maxQueueSize: maxQueueSize,
       maxPendingErrors: maxPendingErrors,
       maxPendingTransactions: maxPendingTransactions,
-      maxPendingBytes: maxPendingBytes,
+      maxPendingErrorBytes: maxPendingErrorBytes,
+      maxPendingTransactionBytes: maxPendingTransactionBytes,
       maxBreadcrumbs: maxBreadcrumbs,
       sendTimeout: sendTimeout,
       shutdownTimeout: shutdownTimeout,
@@ -305,11 +309,19 @@ class SentryConfig {
   /// [maxPendingErrors].
   final int maxPendingTransactions;
 
-  /// The most bytes of all the captures that wait in one isolate. It is an
-  /// estimate (the texts of the error and of the spans, and a fixed part
-  /// for each capture), not the exact memory. Past it a capture is dropped
-  /// and counted. The default is 64 MiB.
-  final int maxPendingBytes;
+  /// The most bytes of the errors that wait, in one isolate. It is an
+  /// estimate, not the exact memory: the length of each text of the event
+  /// (the message and the stack of the error, the breadcrumbs that it takes,
+  /// the tags, the contexts and the URL), doubled for the escapes of JSON
+  /// and the copy that is made when the envelope is encoded. Past it an
+  /// error is dropped and counted. The default is 64 MiB.
+  final int maxPendingErrorBytes;
+
+  /// The same for the transactions that wait. It has its own number, so
+  /// transactions never make an error drop. A span that your own code
+  /// starts is not counted: only the spans of the sources of dox_sentry,
+  /// the tags, the contexts and the URL are. The default is 64 MiB.
+  final int maxPendingTransactionBytes;
 
   /// the most breadcrumbs of one request
   final int maxBreadcrumbs;

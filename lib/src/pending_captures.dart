@@ -9,22 +9,24 @@ enum CaptureKind { error, transaction }
 ///
 /// Each one holds its event in memory until the upload ends. So there are
 /// limits: errors and transactions each have a count of their own, so a
-/// flood of transactions never makes an error drop, and both share a limit
-/// of bytes (an estimate: a transaction with many long spans is big).
+/// flood of transactions never makes an error drop. Each kind has a limit
+/// of bytes too (an estimate: a transaction with many long spans is big).
 /// [admit] says no past a limit, counts the drop and writes one line to
 /// [warnings], at most once for each [warnEvery].
 class PendingCaptures {
   PendingCaptures({
     required this.maxErrors,
     required this.maxTransactions,
-    required this.maxBytes,
+    required this.maxErrorBytes,
+    required this.maxTransactionBytes,
     StringSink? warnings,
     this.warnEvery = const Duration(minutes: 1),
   }) : _warnings = warnings ?? stderr;
 
   final int maxErrors;
   final int maxTransactions;
-  final int maxBytes;
+  final int maxErrorBytes;
+  final int maxTransactionBytes;
   final Duration warnEvery;
   final StringSink _warnings;
   final Set<Future<Object?>> _set = <Future<Object?>>{};
@@ -32,8 +34,14 @@ class PendingCaptures {
   int _errors = 0;
   int _transactions = 0;
 
-  /// the estimated bytes of the captures that wait
-  int bytes = 0;
+  int _errorBytes = 0;
+  int _transactionBytes = 0;
+
+  /// the estimated bytes of the captures that wait, of both kinds
+  int get bytes => _errorBytes + _transactionBytes;
+
+  int bytesOf(CaptureKind kind) =>
+      kind == CaptureKind.error ? _errorBytes : _transactionBytes;
 
   /// how many captures were dropped, in all
   int get dropped => droppedErrors + droppedTransactions;
@@ -55,7 +63,8 @@ class PendingCaptures {
   bool admit(CaptureKind kind, {int bytes = 0}) {
     bool error = kind == CaptureKind.error;
     int max = error ? maxErrors : maxTransactions;
-    if (lengthOf(kind) < max && this.bytes + bytes <= maxBytes) return true;
+    int maxBytes = error ? maxErrorBytes : maxTransactionBytes;
+    if (lengthOf(kind) < max && bytesOf(kind) + bytes <= maxBytes) return true;
     if (error) {
       droppedErrors++;
     } else {
@@ -68,7 +77,7 @@ class PendingCaptures {
       try {
         _warnings.writeln(
           '[dox_sentry] captures wait for Sentry ($_errors errors, '
-          '$_transactions transactions, about ${this.bytes} bytes): '
+          '$_transactions transactions, about $bytes bytes): '
           '$_notTold dropped ($droppedErrors errors and '
           '$droppedTransactions transactions in all). Is Sentry reachable?',
         );
@@ -84,19 +93,21 @@ class PendingCaptures {
   /// throws here
   void add(CaptureKind kind, Future<Object?> capture, {int bytes = 0}) {
     _set.add(capture);
-    this.bytes += bytes;
     if (kind == CaptureKind.error) {
       _errors++;
+      _errorBytes += bytes;
     } else {
       _transactions++;
+      _transactionBytes += bytes;
     }
     void done() {
       if (!_set.remove(capture)) return;
-      this.bytes -= bytes;
       if (kind == CaptureKind.error) {
         _errors--;
+        _errorBytes -= bytes;
       } else {
         _transactions--;
+        _transactionBytes -= bytes;
       }
     }
 

@@ -21,6 +21,7 @@ class SentryHost {
   late final PendingCaptures pending = PendingCaptures(
     maxErrors: config.maxPendingErrors,
     maxTransactions: config.maxPendingTransactions,
-    maxBytes: config.maxPendingBytes,
+    maxErrorBytes: config.maxPendingErrorBytes,
+    maxTransactionBytes: config.maxPendingTransactionBytes,
   );
 }

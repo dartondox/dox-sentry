@@ -112,7 +112,9 @@ void main() {
 
     test('the byte limit drops errors with big texts', () async {
       HangTransport t = HangTransport();
-      SentryProvider p = SentryProvider(testConfig(t, maxPendingBytes: 40000));
+      SentryProvider p = SentryProvider(
+        testConfig(t, maxPendingErrorBytes: 40000),
+      );
       await p.setup();
       for (int i = 0; i < 10; i++) {
         ExceptionHandler.notifyListeners(
@@ -131,7 +133,9 @@ void main() {
 
     test('the byte limit drops a transaction with many long spans', () async {
       HangTransport t = HangTransport();
-      SentryProvider p = SentryProvider(testConfig(t, maxPendingBytes: 100000));
+      SentryProvider p = SentryProvider(
+        testConfig(t, maxPendingTransactionBytes: 100000),
+      );
       await p.setup();
       TransactionRunner runner = TransactionRunner(p.host!);
       RequestScope big = runner.begin(
@@ -164,7 +168,8 @@ void main() {
       SentryConfig c = SentryConfig();
       expect(c.maxPendingErrors, 1000);
       expect(c.maxPendingTransactions, 200);
-      expect(c.maxPendingBytes, 64 * 1024 * 1024);
+      expect(c.maxPendingErrorBytes, 64 * 1024 * 1024);
+      expect(c.maxPendingTransactionBytes, 64 * 1024 * 1024);
     });
   });
 

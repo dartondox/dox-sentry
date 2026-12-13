@@ -5,6 +5,7 @@ import 'package:sentry/sentry.dart';
 
 import 'incoming_trace.dart';
 import 'pending_captures.dart';
+import 'size_estimate.dart';
 import 'request_scope.dart';
 import 'sentry_internals.dart';
 import 'sentry_host.dart';
@@ -90,7 +91,11 @@ class TransactionRunner {
     if (tx == null) return;
     // each capture holds its transaction until the upload ends: a limit
     // a transaction holds its spans: about their size
-    int bytes = 4096 + rs.spanBytes;
+    int bytes =
+        (4096 +
+            rs.spanBytes +
+            rs.estimateBytes(_runtime.urlMask, crumbs: false)) *
+        SizeEstimate.factor;
     if (!_runtime.pending.admit(CaptureKind.transaction, bytes: bytes)) return;
     if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);
     SpanStatus finalStatus =

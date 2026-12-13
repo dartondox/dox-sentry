@@ -8,6 +8,8 @@
 // - `PropagationContext.traceId` (the setter and the getter)
 // - `PropagationContext.sampleRand` (the setter)
 // - `PropagationContext.applySamplingDecision()`
+// - `Breadcrumb.unknown`, the getter and the constructor parameter, to
+//   keep the fields that the SDK does not know when a breadcrumb is copied
 // - `Sentry.currentHub`, to capture an error on the real hub. `HubAdapter`
 //   sends through the static `Sentry.captureException`, which drops every
 //   capture past `maxQueueSize` that is in flight, with no sign.
@@ -89,5 +91,33 @@ class SentryInternals {
               scope.propagationContext = request.propagationContext;
             },
     );
+  }
+
+  /// A copy of [b] that a scrubber can change without a change of the
+  /// object of the app: the nested maps and lists of `data` and the fields
+  /// that the SDK does not know are copied too.
+  Breadcrumb copyBreadcrumb(Breadcrumb b) {
+    return Breadcrumb(
+      message: b.message,
+      timestamp: b.timestamp,
+      category: b.category,
+      data: b.data == null ? null : _deep(b.data) as Map<String, dynamic>,
+      level: b.level,
+      type: b.type,
+      unknown: b.unknown == null
+          ? null
+          : _deep(b.unknown) as Map<String, dynamic>,
+    );
+  }
+
+  static Object? _deep(Object? v) {
+    if (v is Map) {
+      return <String, dynamic>{
+        for (MapEntry<dynamic, dynamic> e in v.entries)
+          '${e.key}': _deep(e.value),
+      };
+    }
+    if (v is List) return <Object?>[for (Object? e in v) _deep(e)];
+    return v;
   }
 }

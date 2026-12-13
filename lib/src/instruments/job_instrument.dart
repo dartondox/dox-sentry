@@ -89,8 +89,11 @@ class _JobTransactions extends JobMiddleware {
     _running[job] = null;
     if (rs == null || rs.ended) return;
     rs.run(() {
-      _errors.capture(error, stack);
-      _runner.end(rs, status: SpanStatus.deadlineExceeded());
+      try {
+        _errors.capture(error, stack);
+      } finally {
+        _runner.end(rs, status: SpanStatus.deadlineExceeded());
+      }
     });
   }
 
@@ -123,15 +126,20 @@ class _JobTransactions extends JobMiddleware {
         rethrow;
       } finally {
         _running[job] = null;
-        ISentrySpan? span = rs.span;
-        if (span != null) {
-          span.setData('messaging.system', 'dox_queue');
-          span.setData('messaging.destination.name', queue);
-          String? id = event?.id;
-          if (id != null) span.setData('messaging.message.id', id);
-          span.setData('dox.job.attempt', attempt);
+        // the transaction always ends, and never replaces the error of the
+        // job
+        try {
+          ISentrySpan? span = rs.span;
+          if (span != null) {
+            span.setData('messaging.system', 'dox_queue');
+            span.setData('messaging.destination.name', queue);
+            String? id = event?.id;
+            if (id != null) span.setData('messaging.message.id', id);
+            span.setData('dox.job.attempt', attempt);
+          }
+        } finally {
+          _runner.end(rs);
         }
-        _runner.end(rs);
       }
     });
   }

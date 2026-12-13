@@ -23,7 +23,8 @@ SentryConfig testConfig(
   int maxBreadcrumbs = 100,
   int maxPendingErrors = 1000,
   int maxPendingTransactions = 200,
-  int maxPendingBytes = 64 * 1024 * 1024,
+  int maxPendingErrorBytes = 64 * 1024 * 1024,
+  int maxPendingTransactionBytes = 64 * 1024 * 1024,
   SentryScrubber scrubber = const SentryScrubber(),
 }) {
   return SentryConfig(
@@ -40,7 +41,8 @@ SentryConfig testConfig(
     maxBreadcrumbs: maxBreadcrumbs,
     maxPendingErrors: maxPendingErrors,
     maxPendingTransactions: maxPendingTransactions,
-    maxPendingBytes: maxPendingBytes,
+    maxPendingErrorBytes: maxPendingErrorBytes,
+    maxPendingTransactionBytes: maxPendingTransactionBytes,
     scrubber: scrubber,
     transport: transport,
   );

@@ -133,7 +133,8 @@ void main() {
       PendingCaptures p = PendingCaptures(
         maxErrors: 1,
         maxTransactions: 1,
-        maxBytes: 1 << 20,
+        maxErrorBytes: 1 << 20,
+        maxTransactionBytes: 1 << 20,
         warnings: sink,
       );
       p.add(CaptureKind.error, Completer<void>().future);
@@ -149,7 +150,8 @@ void main() {
       PendingCaptures q = PendingCaptures(
         maxErrors: 1,
         maxTransactions: 1,
-        maxBytes: 1 << 20,
+        maxErrorBytes: 1 << 20,
+        maxTransactionBytes: 1 << 20,
         warnings: loud,
         warnEvery: Duration.zero,
       );
@@ -165,7 +167,11 @@ void main() {
         () => SentryConfig(maxPendingTransactions: 0),
         throwsArgumentError,
       );
-      expect(() => SentryConfig(maxPendingBytes: 0), throwsArgumentError);
+      expect(() => SentryConfig(maxPendingErrorBytes: 0), throwsArgumentError);
+      expect(
+        () => SentryConfig(maxPendingTransactionBytes: 0),
+        throwsArgumentError,
+      );
     });
   });
 

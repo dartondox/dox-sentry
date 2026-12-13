@@ -69,9 +69,12 @@ class ScheduleInstrument extends Instrument {
         // goes nowhere
         if (outcome != TaskOutcome.skipped) {
           TaskOutcome done = outcome ?? TaskOutcome.failed;
-          rs.span?.setData('dox.schedule.outcome', done.name);
-          if (done == TaskOutcome.failed) rs.failed = true;
-          _runner.end(rs);
+          try {
+            rs.span?.setData('dox.schedule.outcome', done.name);
+            if (done == TaskOutcome.failed) rs.failed = true;
+          } finally {
+            _runner.end(rs);
+          }
         }
       }
     });

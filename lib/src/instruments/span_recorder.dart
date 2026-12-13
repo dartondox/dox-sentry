@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:sentry/sentry.dart';
 
 import '../request_scope.dart';
+import '../size_estimate.dart';
 
 /// The data of a span. It runs only when the request is sampled, so a
 /// request that is not sampled builds no map.
@@ -46,8 +47,9 @@ class SpanRecorder {
         description: description,
         startTimestamp: start,
       );
-      rs.spanBytes += 512 + description.length;
-      data?.call().forEach(child.setData);
+      Map<String, Object>? built = data?.call();
+      rs.spanBytes += 256 + description.length + SizeEstimate.map(built);
+      built?.forEach(child.setData);
       unawaited(
         child.finish(
           status: failed ? SpanStatus.internalError() : SpanStatus.ok(),

@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:dox_core/dox_core.dart';
+import 'package:meta/meta.dart';
 import 'package:sentry/sentry.dart';
 
 import 'sentry_internals.dart';
 import 'sentry_scrubber.dart';
+import 'size_estimate.dart';
 import 'url_mask.dart';
 
 /// One field of a context, see [RequestScope.setContext].
@@ -16,15 +18,9 @@ class ContextField {
   final String value;
 }
 
-/// a copy of [b] that the scrubber can change
-Breadcrumb copyCrumb(Breadcrumb b) => Breadcrumb(
-  message: b.message,
-  timestamp: b.timestamp,
-  category: b.category,
-  data: b.data == null ? null : Map<String, dynamic>.of(b.data!),
-  level: b.level,
-  type: b.type,
-);
+/// a copy of [b] that the scrubber can change: the nested maps and lists
+/// of the data are copied too
+Breadcrumb copyCrumb(Breadcrumb b) => const SentryInternals().copyBreadcrumb(b);
 
 /// A breadcrumb that waits: a plain record, made into a `Breadcrumb` only
 /// when an event needs it. Not for app code.
@@ -164,11 +160,42 @@ class RequestScope {
   bool ended = false;
 
   /// about how many bytes the spans of this request hold (their texts and
-  /// a fixed part for each); for the limit of the captures that wait
+  /// a fixed part for each); for the limit of the captures that wait. Not
+  /// for app code.
+  @internal
   int spanBytes = 0;
 
-  /// how many breadcrumbs wait on this request
-  int get crumbCount => _crumbs?.length ?? 0;
+  /// About how many bytes the events of this request will hold: its
+  /// breadcrumbs (the real length of each text; a record that is not built
+  /// yet counts its texts and a fixed part for the data), its tags and
+  /// contexts, and its URL. It runs only when an error is captured or a
+  /// transaction ends. Not for app code.
+  int estimateBytes(UrlMask mask, {bool crumbs = true}) {
+    int sum = 0;
+    if (crumbs) {
+      for (CrumbRecord r in _crumbs ?? const <CrumbRecord>[]) {
+        Breadcrumb? ready = r.ready;
+        sum += ready != null
+            ? SizeEstimate.crumb(ready)
+            : SizeEstimate.crumbFixed +
+                  SizeEstimate.text(r.message) +
+                  SizeEstimate.text(r.category) +
+                  (r.data == null ? 0 : SizeEstimate.lazyData);
+      }
+    }
+    Scope? scope = _scope;
+    if (scope != null) {
+      sum += SizeEstimate.map(scope.tags) + SizeEstimate.map(scope.contexts);
+    }
+    SentryRequest? info = requestInfo(mask);
+    if (info != null) {
+      sum +=
+          SizeEstimate.text(info.url) +
+          SizeEstimate.text(info.queryString) +
+          SizeEstimate.text(info.method);
+    }
+    return sum;
+  }
 
   static final Object _key = Object();
 
