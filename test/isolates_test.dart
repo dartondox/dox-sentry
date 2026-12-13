@@ -98,11 +98,11 @@ Future<void> _run(bool groups, {bool slow = false}) async {
         .length;
     expect(code, 0, reason: '$log');
     expect(ingest.events, hasLength(n), reason: '$log');
-    expect(
-      perIsolate.length,
-      3,
-      reason: 'events from every isolate: $perIsolate',
-    );
+    // Sentry starts in each isolate. The kernel spreads the connections,
+    // and an isolate can get none, so the events can come from fewer.
+    int ready = RegExp('sentry ready in isolate').allMatches('$log').length;
+    expect(ready, 3, reason: '$log');
+    expect(perIsolate, isNotEmpty);
     expect(own, n);
     expect(linked, n);
     expect(echoTraced, 6, reason: '${ingest.echoHeaders}');

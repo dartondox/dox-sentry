@@ -37,6 +37,26 @@ class Routes extends Router {
   }
 }
 
+/// runs the provider of dox_sentry and says that it is set up in this
+/// isolate
+class ReadyProvider extends DoxProvider {
+  ReadyProvider(this._inner);
+
+  final SentryProvider _inner;
+
+  @override
+  Future<void> setup() async {
+    await _inner.setup();
+    stdout.writeln('sentry ready in isolate ${Dox().isolateId}');
+  }
+
+  @override
+  void boot() => _inner.boot();
+
+  @override
+  Future<void> shutdown() => _inner.shutdown();
+}
+
 void main() async {
   Dox().initialize(
     AppConfig(
@@ -47,11 +67,13 @@ void main() async {
       logger: const LoggerConfig(enabled: true),
       routers: <Router>[Routes()],
       providers: <DoxProvider>[
-        SentryProvider(
-          SentryConfig(
-            dsn: env['SENTRY_DSN'],
-            tracesSampleRate: 1,
-            environment: 'test',
+        ReadyProvider(
+          SentryProvider(
+            SentryConfig(
+              dsn: env['SENTRY_DSN'],
+              tracesSampleRate: 1,
+              environment: 'test',
+            ),
           ),
         ),
       ],
