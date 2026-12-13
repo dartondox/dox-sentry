@@ -95,12 +95,11 @@ class RequestScope {
     this._sampleRand,
     this._name,
     this.scrubber = const SentryScrubber(),
-    this._changes,
   }) : _request = request,
        _method = request?.method;
 
   final SentryOptions _options;
-  final ScopeChanges? _changes;
+  ScopeChanges? _changes;
 
   /// the value of the counter of context changes when the scope was made
   int _builtAt = -1;
@@ -179,6 +178,10 @@ class RequestScope {
   /// how many spans [spanBytes] counts. Not for app code.
   @internal
   int spanCount = 0;
+
+  /// the spans that dox_sentry made (by identity), to tell them from the
+  /// spans that the app started. It is made with the first one.
+  Set<Object>? _ownSpans;
 
   static final Object _key = Object();
 
@@ -426,6 +429,16 @@ class LogTraceProcessor {
 /// The size of the scope fields of a request. These are on an extension
 /// that the package does not export: they use types that are not public.
 extension RequestScopeSizes on RequestScope {
+  /// gives the scope the counter of the changes of contexts (the host made
+  /// it); the constructor does not take it, as its type is not public
+  void attachChanges(ScopeChanges changes) => _changes = changes;
+
+  /// remembers a span that dox_sentry made
+  void ownSpan(Object span) => (_ownSpans ??= Set<Object>.identity()).add(span);
+
+  /// true when dox_sentry made [span] (the app did not start it)
+  bool isOwnSpan(Object span) => _ownSpans?.contains(span) ?? false;
+
   /// How many bytes the scope fields of this request take in a
   /// transaction (user, contexts, extra, fingerprint) and its request data:
   /// the UTF-8 length of their JSON. The tags are counted with the event

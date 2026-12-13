@@ -49,6 +49,7 @@ class SpanRecorder {
       );
       Map<String, Object>? built = data?.call();
       rs.spanCount++;
+      rs.ownSpan(child);
       rs.spanBytes +=
           SizeEstimate.spanFixed +
           SizeEstimate.jsonText(description) +

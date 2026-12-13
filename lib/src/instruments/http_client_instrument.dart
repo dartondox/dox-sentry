@@ -114,6 +114,7 @@ class HttpClientInstrument extends Instrument {
       rs.spanBytes +=
           SizeEstimate.spanFixed + SizeEstimate.jsonText(description) + 256;
       child = tx.startChild('http.client', description: description);
+      rs.ownSpan(child);
     }
     SentryTraceHeader trace =
         child?.toSentryTrace() ??

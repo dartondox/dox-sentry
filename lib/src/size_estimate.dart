@@ -200,14 +200,37 @@ class SizeEstimate {
     return sum;
   }
 
-  /// The JSON of the spans of [tx], all of them. It runs only when the
-  /// transaction has spans that dox_sentry did not make (the app started
-  /// them), so the spans of dox_sentry are then counted twice, which is
-  /// safe.
-  static int spansBytes(SentryTransaction tx) {
+  /// The size of the spans of [tx] that [isOwn] does not know: the spans
+  /// that the app started. It adds up the texts of each (the description,
+  /// the operation, the data and the tags, after the JSON escapes) and a
+  /// fixed part for the ids, the times and the status, which is cheaper
+  /// than an encode of each span and is not less than it.
+  static int appSpansBytes(SentryTransaction tx, bool Function(Object) isOwn) {
     int sum = 0;
     for (SentrySpan span in tx.spans) {
-      sum += jsonBytes(span.toJson()) ?? unknownAttachment;
+      if (isOwn(span)) continue;
+      sum +=
+          spanFixed +
+          jsonText(span.context.description ?? '') +
+          jsonText(span.context.operation) +
+          mapBytes(span.data) +
+          mapBytes(span.tags);
+    }
+    return sum;
+  }
+
+  /// The JSON length of the texts of a map: a text by [jsonText], a number
+  /// or a boolean 32 bytes, other values by their encoding.
+  static int mapBytes(Map<String, dynamic> map) {
+    int sum = 0;
+    for (MapEntry<String, dynamic> e in map.entries) {
+      Object? v = e.value;
+      sum += 8 + jsonText(e.key);
+      sum += v is String
+          ? jsonText(v)
+          : (v == null || v is num || v is bool)
+          ? 32
+          : (jsonBytes(v) ?? unknownAttachment);
     }
     return sum;
   }

@@ -203,7 +203,9 @@ class SentryProvider extends DoxProvider {
     if (tx.contexts.trace?.spanId != rs.span?.context.spanId) return tx;
     int extra = SizeEstimate.rootExtra(tx);
     // spans that dox_sentry did not make: the app started them
-    if (tx.spans.length != rs.spanCount) extra += SizeEstimate.spansBytes(tx);
+    if (tx.spans.length != rs.spanCount) {
+      extra += SizeEstimate.appSpansBytes(tx, rs.isOwnSpan);
+    }
     CaptureTicket? ticket = transactionTickets[rs];
     if (ticket == null) {
       // The app finished the transaction of the request before `end()`

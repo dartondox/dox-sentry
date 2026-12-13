@@ -2,7 +2,10 @@
 import 'dart:async';
 
 import 'package:dox_sentry/dox_sentry.dart';
+import 'package:dox_sentry/src/instruments/span_recorder.dart';
 import 'package:dox_sentry/src/pending_captures.dart';
+import 'package:dox_sentry/src/request_scope.dart' show RequestScopeSizes;
+import 'package:dox_sentry/src/size_estimate.dart';
 import 'package:dox_sentry/src/sentry_provider.dart' show SentryProviderHost;
 import 'package:dox_sentry/src/transaction_runner.dart';
 import 'package:sentry/sentry.dart';
@@ -114,4 +117,55 @@ void main() {
       expect(dropped, 0);
     });
   });
+
+  test(
+    'only the spans of the app are measured, not those of dox_sentry',
+    () async {
+      RealBytes t = RealBytes();
+      SentryProvider p = SentryProvider(testConfig(t));
+      await p.setup();
+      t.options = p.host!.options;
+      TransactionRunner runner = TransactionRunner(p.host!);
+      RequestScope rs = begin(runner);
+      await rs.run(() async {
+        for (int i = 0; i < 20; i++) {
+          // spans of dox_sentry with long texts: a second count would show
+          const SpanRecorder().record(
+            operation: 'db.sql.query',
+            description: 'SELECT ${'q' * 3000}',
+          );
+        }
+        for (int i = 0; i < 3; i++) {
+          ISentrySpan child = rs.span!.startChild(
+            'app.work',
+            description: 'app step $i ${'a' * 200}',
+          );
+          child.setData('k', 'v' * 20);
+          await child.finish();
+        }
+        runner.end(rs, httpStatus: 200);
+      });
+      await settle();
+      int counted = p.host!.pending.bytesOf(CaptureKind.transaction);
+      t.gate.complete();
+      await p.shutdown();
+      expect(counted, greaterThanOrEqualTo(t.sizes.first));
+      // the 20 long spans are counted once (when they were made): a second
+      // count of them would add more than 60 KB
+      expect(counted, lessThan(t.sizes.first + 20000));
+      // the size of the 3 spans of the app is about their own encode
+      SentryTransaction tx = t.transactions.single;
+      int measured = SizeEstimate.appSpansBytes(tx, rs.isOwnSpan);
+      int encoded = 0;
+      int apps = 0;
+      for (SentrySpan span in tx.spans) {
+        if (rs.isOwnSpan(span)) continue;
+        apps++;
+        encoded += SizeEstimate.jsonBytes(span.toJson())!;
+      }
+      expect(apps, 3);
+      expect(measured, greaterThanOrEqualTo(encoded));
+      expect(measured, lessThan(encoded + 3 * 600));
+    },
+  );
 }

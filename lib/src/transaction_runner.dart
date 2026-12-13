@@ -50,8 +50,7 @@ class TransactionRunner {
       // an error of a request that is not sampled has this name too
       name: name,
       scrubber: _runtime.config.scrubber,
-      changes: _runtime.changes,
-    );
+    )..attachChanges(_runtime.changes);
     rs.baggage = incoming?.baggage;
     if (!sampled) return rs;
     SentryTransactionContext context = parent == null
