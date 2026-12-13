@@ -1,0 +1,40 @@
+name: Newest sentry
+
+# dox_sentry uses a few members that the sentry package marks as internal
+# (all in lib/src/sentry_internals.dart). This job runs the tests each week
+# with the newest sentry, also a new major version past the constraint of
+# pubspec.yaml. If it fails, a new version of sentry broke one of them.
+
+on:
+  schedule:
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      # The other Dox packages come from their newest code (main).
+      - run: ci/use-siblings.sh
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ../dox-http-native/native -> target
+            ../dox-http-native/packages/dox-http-native/native -> target
+            ../dox-http-native/packages/dox-http-client/native -> target
+            ../dox-postgres-native/native -> target
+            ../dox-mysql-native/native -> target
+      - run: ci/use-siblings.sh build
+      - run: ci/system-sqlite.sh pubspec.yaml
+      # A temporary override (never committed): any version of sentry,
+      # also one that the constraint of pubspec.yaml does not allow.
+      - name: Use the newest sentry
+        run: |
+          echo '  sentry: any' >> pubspec_overrides.yaml
+          dart pub upgrade
+          dart pub deps --style=compact | grep -E '^- sentry '
+      - run: dart test -j 1
