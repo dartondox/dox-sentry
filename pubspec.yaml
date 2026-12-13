@@ -1,0 +1,32 @@
+name: dox_sentry
+description: Sentry errors, logs, breadcrumbs and traces for Dox apps. It is built on the official sentry package.
+version: 0.0.1
+repository: https://github.com/dartondox/dox-sentry
+homepage: https://dartondox.dev
+
+environment:
+  sdk: ^3.13.0
+
+# The floors are the lowest versions with the APIs that lib/ uses.
+# dox_core 3.2.17 is the first with `DoxRequest.around`, and dox_http_client
+# 0.0.8 the first with `requestHeaders`. Each instrumented package is a
+# dependency, like in dox_otel. An app gets them all, also the ones it
+# does not use.
+dependencies:
+  dox_cache: ^3.2.3
+  dox_core: ^3.2.17
+  dox_http_client: ^0.0.8
+  dox_inertia: ^3.2.5
+  dox_mailer: ^3.2.5
+  dox_orm: ^3.2.7
+  dox_queue: ^3.2.3
+  dox_scheduler: ^3.2.4
+  dox_view: ^3.2.3
+  http: ^1.2.0
+  ioredis: ^3.2.3
+  meta: ^1.15.0
+  sentry: ^10.8.0
+
+dev_dependencies:
+  lints: ^6.1.0
+  test: ^1.33.0

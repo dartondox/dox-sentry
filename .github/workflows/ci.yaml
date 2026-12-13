@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # The Release workflow runs these tests on the tag first.
+  workflow_call:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      # The other Dox packages come from their newest code (main, or the
+      # branch with the same name as this PR), not pub.dev. On a tag it
+      # does nothing. See the script.
+      - run: ci/use-siblings.sh
+      # Caches the Rust dependencies of the native packages.
+      - uses: Swatinem/rust-cache@v2
+        if: github.ref_type != 'tag'
+        with:
+          workspaces: |
+            ../dox-http-native/native -> target
+            ../dox-http-native/packages/dox-http-native/native -> target
+            ../dox-http-native/packages/dox-http-client/native -> target
+            ../dox-postgres-native/native -> target
+            ../dox-mysql-native/native -> target
+      # Builds the native libraries of the clones, for this machine only.
+      - run: ci/use-siblings.sh build
+      # CI only: the sqlite3 hook uses the runner's SQLite, no download.
+      - run: ci/system-sqlite.sh pubspec.yaml
+      - run: dart pub get
+      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart analyze --fatal-infos
+      - run: dart test -j 1
+      # Takes the CI-only hooks block out again. It must not be published.
+      - run: git checkout pubspec.yaml
+      - run: dart pub publish --dry-run
