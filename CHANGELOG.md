@@ -46,3 +46,5 @@ First version.
 - Fix: the data, tags and measurements on the root of a transaction, and the spans that the app starts, are counted when the event is final, after the scrubber of the transaction, and only for the transaction of the request itself. A transaction that app code starts and finishes in the zone of the request no longer leaves bytes in the count. If they do not fit in `maxPendingTransactionBytes`, the transaction is dropped and counted. The tags of the shared scope are counted once.
 - Fix: `RequestScope` no longer has a public ticket, and its size method is not a public member: they use types that the package does not export.
 - Fix: the base of the envelope follows an edit in place of the name and the version of the `sdk` field.
+- Fix: a transaction of the request that app code finishes before `dox_sentry` ends it is checked against `maxPendingTransactions` and `maxPendingTransactionBytes` when it is sent, and dropped (and counted) if it does not fit. Its bytes are not held: nothing tells when its upload ends.
+- Fix: `SentryProvider.host` is not a public member any more: it returned a type that the package does not export.
