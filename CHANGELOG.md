@@ -35,7 +35,8 @@ First version.
 - Fix: an error with a `StackTrace` whose `toString()` throws, or with a `hashCode` or `==` that throws, is still sent, with a stand-in.
 - Fix: a number with an exponent or a leading dot (`.5e-3`, `1E+10`) is one `?` in the SQL text of a span.
 - New: the size of the contexts of a scope is kept and measured again only when a context is set or removed. This keeps the cost of a sampled transaction as before the exact measure. The runtimes that the SDK sets are added up from their texts.
-- Fix: the size of an event is counted with the encoder of the SDK, so a value that JSON can not write (an object, a `DateTime` in the extra data, a breadcrumb or the user) is counted as `toString()` and the event is sent. Measuring never makes an event drop. A transaction with such a value counts its real size, not 1 MiB.
+- Fix: the size of an event is counted as the SDK writes it: the JSON of the event, in which an object that JSON can not write (an object of your own, a `DateTime`) is its `toString()` and never its `toJson()`. Such an event is sent, and measuring never makes an event drop. A transaction with such a value counts its real size, not 1 MiB.
 - Fix: the size of the contexts of the shared scope is measured again when it is older than 1 second, so an edit in place of a context object is seen within that time.
-- Fix: one capture counts one event. An event that an event processor sends with `Sentry.captureMessage` during the capture is sent and not counted, so no bytes stay in the count.
+- Fix: one capture counts the event of its own error. An event that an event processor sends with `Sentry.captureMessage` during the capture, also when the processor waits for it, is sent and not counted, so no bytes stay in the count and the error is counted.
 - Fix: the span of an HTTP client call counts the masked URL that is sent, which can be longer than the URL.
+- Fix: the masked URL of an outgoing call is made once, and only when the request is sampled or the call ends. A request that is not sampled does not make it twice.
