@@ -1,0 +1,155 @@
+import 'package:dox_sentry/src/instruments/sql_text.dart';
+import 'package:test/test.dart';
+
+import 'support/sql_fuzz.dart';
+
+const SqlDialect pg = SqlDialect.postgres;
+const SqlDialect my = SqlDialect.mysql;
+const SqlDialect lite = SqlDialect.sqlite;
+const SqlDialect other = SqlDialect.other;
+
+String? clean(String sql, [SqlDialect dialect = pg]) =>
+    SqlText.clean(sql, dialect: dialect);
+
+void main() {
+  group('the SQL of the query builder stays the same string', () {
+    Map<SqlDialect, List<String>> builder = <SqlDialect, List<String>>{
+      pg: <String>[
+        r'SELECT * FROM "users" WHERE "email" = @email_p0 AND "id" = ANY(@id_p1) ORDER BY "id" desc LIMIT @dox_limit',
+        r'SELECT count(*) as total FROM "users" WHERE "id" > @id_p0',
+        r'SELECT "id","users"."email" as "mail" FROM "users" WHERE "name" like @name_p0 LIMIT @dox_limit',
+        r'UPDATE "users" SET "name" = @name_p1 WHERE "id" = @id_p0',
+        r'DELETE FROM "users" WHERE "id" = @id_p0',
+      ],
+      my: <String>[
+        'SELECT * FROM `users` WHERE `email` = @email_p0 AND `id` IN (@id_p1,@id_p2) ORDER BY `id` desc LIMIT @dox_limit',
+        'SELECT count(*) as total FROM `users` WHERE `id` > @id_p0',
+        'SELECT `id`,`users`.`email` as `mail` FROM `users` WHERE `name` like @name_p0 LIMIT @dox_limit',
+        'UPDATE `users` SET `name` = @name_p1 WHERE `id` = @id_p0',
+        'DELETE FROM `users` WHERE `id` = @id_p0',
+      ],
+      lite: <String>[
+        'SELECT * FROM "users" WHERE "email" = @email_p0 AND "id" IN (@id_p1,@id_p2) ORDER BY "id" desc LIMIT @dox_limit',
+        'SELECT count(*) as total FROM "users" WHERE "id" > @id_p0',
+        'SELECT "id","users"."email" as "mail" FROM "users" WHERE "name" like @name_p0 LIMIT @dox_limit',
+        'UPDATE "users" SET "name" = @name_p1 WHERE "id" = @id_p0',
+        'DELETE FROM "users" WHERE "id" = @id_p0',
+      ],
+    };
+    for (MapEntry<SqlDialect, List<String>> e in builder.entries) {
+      test(e.key.name, () {
+        for (String sql in e.value) {
+          expect(identical(clean(sql, e.key), sql), isTrue, reason: sql);
+        }
+        expect(SqlText.parse(clean(e.value.first, e.key)!).table, 'users');
+      });
+    }
+  });
+
+  test('the inputs that leaked from the earlier cleaners are withheld', () {
+    expect(
+      clean(
+        "UPDATE t SET a = a--'line1\nline2', note = 'hunter2' WHERE id = 1",
+        my,
+      ),
+      isNull,
+    );
+    for (SqlDialect d in SqlDialect.values) {
+      expect(clean("/* old /* */ SELECT 'x */ hunter2 '", d), isNull);
+      expect(clean("SELECT a #'\n', 'hunter2', 'x'", d), isNull);
+      expect(clean(r'SELECT @$$hunter2$$::int', d), isNull);
+      expect(
+        clean(r"SELECT * FROM t WHERE path = 'C:\' AND t = 'abc'", d),
+        isNull,
+      );
+    }
+  });
+
+  test('numbers become ? and placeholders stay', () {
+    expect(
+      clean('SELECT a FROM t WHERE x = 1e10 AND y = 0xFF AND z = 2.5'),
+      'SELECT a FROM t WHERE x = ? AND y = ? AND z = ?',
+    );
+    expect(
+      clean(r'SELECT a FROM t WHERE b = $1 AND c = $2'),
+      r'SELECT a FROM t WHERE b = $1 AND c = $2',
+    );
+    expect(
+      clean('SELECT col1 FROM t2 WHERE a = :a1 AND b = @b2 AND c = ?', my),
+      'SELECT col1 FROM t2 WHERE a = :a1 AND b = @b2 AND c = ?',
+    );
+    expect(clean('SELECT a::int FROM t'), 'SELECT a::int FROM t');
+  });
+
+  test('quoted forms by dialect', () {
+    expect(clean('SELECT "a" FROM t'), isNotNull);
+    expect(clean('SELECT "a" FROM t', lite), isNotNull);
+    expect(clean('SELECT "a" FROM t', my), isNull);
+    expect(clean('SELECT "a" FROM t', other), isNull);
+    expect(clean('SELECT `a` FROM t', my), isNotNull);
+    expect(clean('SELECT `a` FROM t', lite), isNotNull);
+    expect(clean('SELECT `a` FROM t'), isNull);
+    expect(clean('SELECT `a` FROM t', other), isNull);
+    // only plain-name content, no doubled quote
+    expect(clean('SELECT "a b" FROM t'), isNull);
+    expect(clean('SELECT "a""b" FROM t'), isNull);
+    expect(clean('SELECT "1a" FROM t'), isNull);
+    // the known limit: SQLite can not tell a word-like "value" from a name
+    expect(clean('SELECT * FROM t WHERE pw = "hunter2"', lite), isNotNull);
+    expect(clean('SELECT * FROM t WHERE e = "ann@x.com"', lite), isNull);
+  });
+
+  test('anything not on the list makes the text unsafe', () {
+    for (String sql in <String>[
+      "SELECT 'x'",
+      'SELECT a -- c',
+      'SELECT a /* c */',
+      'SELECT a # c',
+      r'SELECT a\b',
+      'SELECT a[1]',
+      'SELECT {a}',
+      r'SELECT $x',
+      r'SELECT $1a',
+      'SELECT @7',
+      'SELECT @',
+      'SELECT a */',
+      'SELECT \u0000',
+    ]) {
+      expect(clean(sql), isNull, reason: sql);
+    }
+  });
+
+  test('verbOf gives a known first verb only', () {
+    expect(SqlText.verbOf("  select 'x'"), 'SELECT');
+    expect(SqlText.verbOf("insert'x'"), 'INSERT');
+    expect(SqlText.verbOf("hunter2 'x'"), isNull);
+    expect(SqlText.verbOf('SELECTED'), isNull);
+    expect(SqlText.verbOf(''), isNull);
+  });
+
+  test('a long text is read in one pass; a long unsafe one stops early', () {
+    String safe =
+        'SELECT a FROM t WHERE ${List<String>.generate(3000, (int i) => 'c$i = @p$i').join(' AND ')}';
+    expect(identical(clean(safe), safe), isTrue);
+    expect(clean("SELECT 'x' ${'a' * 100000}"), isNull);
+  });
+
+  group('fuzz: withheld, or no literal or comment in any output', () {
+    for (SqlDialect d in SqlDialect.values) {
+      test(d.name, () {
+        expect(fuzzLeaks(realCleaner, d, <int>[1, 2, 3], 4000), 0);
+      });
+    }
+  });
+
+  test('soup: the mark in any quote or comment never shows', () {
+    expect(soupLeaks(realCleaner, <int>[11, 12, 13], 5000), 0);
+  });
+
+  test('the property tests catch a cleaner that accepts everything', () {
+    expect(soupLeaks(acceptAllMutant, <int>[11], 2000), greaterThan(100));
+    for (SqlDialect d in SqlDialect.values) {
+      expect(fuzzLeaks(acceptAllMutant, d, <int>[1], 1000), greaterThan(100));
+    }
+  });
+}
