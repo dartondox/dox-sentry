@@ -21,6 +21,8 @@ SentryConfig testConfig(
   int maxQueueSize = 1000,
   bool propagateTraceparent = true,
   int maxBreadcrumbs = 100,
+  int maxPendingCaptures = 1000,
+  SentryScrubber scrubber = const SentryScrubber(),
 }) {
   return SentryConfig(
     dsn: testDsn,
@@ -34,6 +36,8 @@ SentryConfig testConfig(
     maxQueueSize: maxQueueSize,
     propagateTraceparent: propagateTraceparent,
     maxBreadcrumbs: maxBreadcrumbs,
+    maxPendingCaptures: maxPendingCaptures,
+    scrubber: scrubber,
     transport: transport,
   );
 }

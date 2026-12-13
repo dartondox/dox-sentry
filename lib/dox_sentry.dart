@@ -6,5 +6,6 @@ export 'src/request_scope.dart' show ContextField, RequestScope;
 export 'src/sentry_config.dart';
 export 'src/sentry_http_client.dart';
 export 'src/sentry_provider.dart';
+export 'src/sentry_scrubber.dart';
 export 'src/url_mask.dart';
 export 'src/version.dart';

@@ -5,6 +5,7 @@ import 'package:dox_core/dox_core.dart';
 import 'package:sentry/sentry.dart';
 
 import 'sentry_internals.dart';
+import 'sentry_scrubber.dart';
 import 'url_mask.dart';
 
 /// One field of a context, see [RequestScope.setContext].
@@ -18,20 +19,34 @@ class ContextField {
 /// A breadcrumb that waits: a plain record, made into a `Breadcrumb` only
 /// when an event needs it. Not for app code.
 class CrumbRecord {
-  CrumbRecord(this.message, this.category, this.level, this.timestamp)
-    : ready = null;
+  CrumbRecord(
+    this.message,
+    this.category,
+    this.level,
+    this.timestamp, {
+    this.type,
+    this.data,
+  }) : ready = null;
 
   CrumbRecord.ready(Breadcrumb this.ready)
     : message = null,
       category = null,
       level = null,
-      timestamp = null;
+      timestamp = null,
+      type = null,
+      data = null;
 
   final String? message;
   final String? category;
   final SentryLevel? level;
   final DateTime? timestamp;
   final Breadcrumb? ready;
+
+  /// the Sentry type of the breadcrumb, eg. `http`
+  final String? type;
+
+  /// builds the structured data of the breadcrumb, when it is needed
+  final Map<String, Object> Function()? data;
 
   Breadcrumb toBreadcrumb() =>
       ready ??
@@ -40,6 +55,8 @@ class CrumbRecord {
         category: category,
         level: level,
         timestamp: timestamp,
+        type: type,
+        data: data?.call(),
       );
 }
 
@@ -159,9 +176,24 @@ class RequestScope {
     });
   }
 
-  /// A breadcrumb as a plain record. Not for app code.
-  void addCrumb(String message, String category, SentryLevel level) =>
-      _add(CrumbRecord(message, category, level, DateTime.now()));
+  /// A breadcrumb as a plain record. [data] runs only when an event takes
+  /// the breadcrumb. Not for app code.
+  void addCrumb(
+    String message,
+    String category,
+    SentryLevel level, {
+    String? type,
+    Map<String, Object> Function()? data,
+  }) => _add(
+    CrumbRecord(
+      message,
+      category,
+      level,
+      DateTime.now(),
+      type: type,
+      data: data,
+    ),
+  );
 
   void _add(CrumbRecord record) {
     int max = _options.maxBreadcrumbs;
@@ -172,9 +204,19 @@ class RequestScope {
   }
 
   /// the breadcrumbs of this request, oldest first
-  List<Breadcrumb> get breadcrumbs => <Breadcrumb>[
-    for (CrumbRecord r in _crumbs ?? const <CrumbRecord>[]) r.toBreadcrumb(),
-  ];
+  List<Breadcrumb> breadcrumbsFor(SentryScrubber scrubber) {
+    List<Breadcrumb> out = <Breadcrumb>[];
+    for (CrumbRecord r in _crumbs ?? const <CrumbRecord>[]) {
+      Breadcrumb? b = scrubber.breadcrumb(r.toBreadcrumb());
+      if (b != null) out.add(b);
+    }
+    return out;
+  }
+
+  /// A breadcrumb that the app gave to the scope of Sentry, inside this
+  /// request (`Sentry.addBreadcrumb`, `scope.addBreadcrumb`): it belongs to
+  /// the request. Not for app code.
+  void keepCrumb(Breadcrumb breadcrumb) => _add(CrumbRecord.ready(breadcrumb));
 
   /// The request data of an event: the method and the URL, with the secret
   /// values of the query hidden. No header, no cookie, no body. After the
@@ -227,10 +269,11 @@ class RequestScope {
 /// come after the shared ones, its user and tags win, and its trace is the
 /// trace of the event.
 class RequestScopeProcessor implements EventProcessor {
-  RequestScopeProcessor(this._urlMask, this._maxBreadcrumbs);
+  RequestScopeProcessor(this._urlMask, this._maxBreadcrumbs, this._scrubber);
 
   final UrlMask _urlMask;
   final int _maxBreadcrumbs;
+  final SentryScrubber _scrubber;
 
   @override
   FutureOr<SentryEvent?> apply(SentryEvent event, Hint hint) {
@@ -254,10 +297,19 @@ class RequestScopeProcessor implements EventProcessor {
           if (!scope.tags.containsKey(t.key)) t.key: t.value,
       };
     }
+    // the same for a context of the request and one of the shared scope
+    for (String key in scope.contexts.keys) {
+      // the trace context is the business of the event itself
+      if (key != SentryRuntime.listType && key != SentryTraceContext.type) {
+        event.contexts.remove(key);
+      }
+    }
     return scope.applyToEvent(event, hint).then((SentryEvent? e) {
       if (e == null) return null;
       // a transaction is not a place for breadcrumbs
-      e.breadcrumbs = transaction ? null : _merge(shared, rs.breadcrumbs);
+      e.breadcrumbs = transaction
+          ? null
+          : _merge(shared, rs.breadcrumbsFor(_scrubber));
       return e;
     });
   }
@@ -272,11 +324,44 @@ class RequestScopeProcessor implements EventProcessor {
   }
 }
 
+/// Takes the breadcrumbs that code adds in a request to the scope of the
+/// request (`beforeBreadcrumb` of the SDK). The static
+/// `Sentry.addBreadcrumb` and `scope.addBreadcrumb` would put them on the
+/// scope that all requests of the isolate share, and the next request that
+/// has an error would show them. Outside a request the breadcrumb goes on
+/// the shared scope, after the scrubber. Not for app code.
+class BreadcrumbRouter {
+  const BreadcrumbRouter(this._scrubber);
+
+  final SentryScrubber _scrubber;
+
+  /// the breadcrumbs that went on the shared scope. The hub makes a copy of
+  /// that scope for each capture, and adds these to the copy: they must go
+  /// on there, not into the request that makes the capture.
+  static final Expando<bool> _shared = Expando<bool>('dox_sentry shared crumb');
+
+  Breadcrumb? route(Breadcrumb? breadcrumb, Hint hint) {
+    if (breadcrumb == null) return null;
+    if (_shared[breadcrumb] == true) return breadcrumb;
+    RequestScope? rs = RequestScope.current;
+    if (rs != null) {
+      rs.keepCrumb(breadcrumb);
+      // the request scrubs it when an event takes it
+      return null;
+    }
+    Breadcrumb? kept = _scrubber.breadcrumb(breadcrumb);
+    if (kept != null) _shared[kept] = true;
+    return kept;
+  }
+}
+
 /// Gives each Sentry log the trace of the request that wrote it. Without
 /// it a log gets the trace of the isolate, which every request shares.
 /// Not for app code.
 class LogTraceProcessor {
-  const LogTraceProcessor();
+  const LogTraceProcessor(this._scrubber);
+
+  final SentryScrubber _scrubber;
 
   SentryLog? apply(SentryLog log, Hint hint) {
     RequestScope? rs = RequestScope.current;
@@ -284,6 +369,6 @@ class LogTraceProcessor {
       log.traceId = rs.traceId;
       log.spanId = rs.span?.context.spanId;
     }
-    return log;
+    return _scrubber.log(log);
   }
 }

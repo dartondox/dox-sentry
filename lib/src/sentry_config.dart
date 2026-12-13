@@ -4,6 +4,7 @@ import 'package:dox_core/dox_core.dart';
 import 'package:sentry/sentry.dart' show Transport;
 
 import 'key_mask.dart';
+import 'sentry_scrubber.dart';
 import 'url_mask.dart';
 
 /// Which sources send data to Sentry. All are on by default.
@@ -81,10 +82,12 @@ class SentryConfig {
     this.hiddenQueryKeys = UrlMask.defaultHiddenKeys,
     this.hiddenKeyPrefixes = KeyMask.defaultPrefixes,
     this.maxQueueSize = 1000,
+    this.maxPendingCaptures = 1000,
     this.maxBreadcrumbs = 100,
     this.sendTimeout = const Duration(seconds: 10),
     this.shutdownTimeout = const Duration(seconds: 5),
     this.transport,
+    this.scrubber = const SentryScrubber(),
   }) : environment = environment ?? _appEnvironment() {
     if (!(tracesSampleRate >= 0 && tracesSampleRate <= 1)) {
       throw ArgumentError.value(
@@ -97,6 +100,13 @@ class SentryConfig {
       throw ArgumentError.value(
         maxQueueSize,
         'maxQueueSize',
+        'must be 1 or more',
+      );
+    }
+    if (maxPendingCaptures < 1) {
+      throw ArgumentError.value(
+        maxPendingCaptures,
+        'maxPendingCaptures',
         'must be 1 or more',
       );
     }
@@ -139,10 +149,12 @@ class SentryConfig {
     List<String> hiddenQueryKeys = UrlMask.defaultHiddenKeys,
     List<String> hiddenKeyPrefixes = KeyMask.defaultPrefixes,
     int maxQueueSize = 1000,
+    int maxPendingCaptures = 1000,
     int maxBreadcrumbs = 100,
     Duration sendTimeout = const Duration(seconds: 10),
     Duration shutdownTimeout = const Duration(seconds: 5),
     Transport? transport,
+    SentryScrubber scrubber = const SentryScrubber(),
   }) {
     EnvReader read = env ?? EnvReader();
     StringSink warn = warnings ?? stderr;
@@ -163,10 +175,12 @@ class SentryConfig {
       hiddenQueryKeys: hiddenQueryKeys,
       hiddenKeyPrefixes: hiddenKeyPrefixes,
       maxQueueSize: maxQueueSize,
+      maxPendingCaptures: maxPendingCaptures,
       maxBreadcrumbs: maxBreadcrumbs,
       sendTimeout: sendTimeout,
       shutdownTimeout: shutdownTimeout,
       transport: transport,
+      scrubber: scrubber,
     );
   }
 
@@ -263,11 +277,19 @@ class SentryConfig {
   final List<String> hiddenKeyPrefixes;
 
   /// The length of the queue of the static `Sentry.captureException`,
-  /// `Sentry.captureEvent` and `Sentry.captureMessage` of the SDK. The SDK
-  /// drops a capture of these past 30 that are in flight, with no sign;
-  /// the default here is 1000. The errors that dox_sentry captures itself
-  /// do not use this queue and have no limit.
+  /// `Sentry.captureEvent` and `Sentry.captureMessage` of the SDK, which
+  /// your own code can call. The SDK drops a capture of these past this
+  /// number that are in flight, with no sign. Its own default is 30; the
+  /// default here is 1000. The errors that dox_sentry captures itself do
+  /// not use this queue: [maxPendingCaptures] limits them.
   final int maxQueueSize;
+
+  /// The most captures (errors and transactions that dox_sentry sends) that
+  /// are not sent yet in one isolate. Each holds its event in memory until
+  /// the upload ends, so a Sentry that does not answer would fill the
+  /// memory. Past this number a capture is dropped and counted, and one
+  /// line on stderr tells it, at most once a minute.
+  final int maxPendingCaptures;
 
   /// the most breadcrumbs of one request
   final int maxBreadcrumbs;
@@ -284,6 +306,10 @@ class SentryConfig {
   /// through a proxy of your own. Null (the default): the SDK sends with
   /// `DoxSentryHttpClient`.
   final Transport? transport;
+
+  /// Your own cleaning of the events, transactions, logs and breadcrumbs.
+  /// The default sends them as they are.
+  final SentryScrubber scrubber;
 
   /// True when dox_sentry sets up: it has a DSN and is [enabled].
   bool get active {

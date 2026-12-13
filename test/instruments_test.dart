@@ -330,7 +330,7 @@ void main() {
         seen[0]['baggage'],
         contains('sentry-trace_id=${tx.contexts.trace!.traceId}'),
       );
-      expect(crumbsOf(e, 'http.client'), hasLength(2));
+      expect(crumbsOf(e, 'http'), hasLength(2));
       expect(dump(tx.toJson()), isNot(contains('abc123')));
       expect(dump(tx.toJson()), isNot(contains('pw@')));
       expect(dump(e.toJson()), isNot(contains('abc123')));
@@ -345,7 +345,7 @@ void main() {
       );
       expect(seen.single['sentry-trace'], endsWith('-0'));
       expect(seen.single['traceparent'], endsWith('-00'));
-      expect(crumbsOf(e, 'http.client'), hasLength(1));
+      expect(crumbsOf(e, 'http'), hasLength(1));
     });
 
     test(
@@ -383,7 +383,7 @@ void main() {
       expect(seen.single.containsKey('traceparent'), isFalse);
       expect(seen.single.containsKey('baggage'), isFalse);
       expect(spansOf(tx, 'http.client'), isEmpty);
-      expect(crumbsOf(e, 'http.client'), isEmpty);
+      expect(crumbsOf(e, 'http'), isEmpty);
     });
 
     test('propagateTraceparent false sends no traceparent', () async {

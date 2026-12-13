@@ -21,6 +21,7 @@ import 'request_scope.dart';
 import 'sentry_config.dart';
 import 'sentry_host.dart';
 import 'sentry_http_client.dart';
+import 'sentry_scrubber.dart';
 import 'transaction_runner.dart';
 import 'url_mask.dart';
 import 'version.dart';
@@ -160,13 +161,19 @@ class SentryProvider extends DoxProvider {
       o.httpClient = DoxSentryHttpClient(timeout: config.sendTimeout);
     }
     o.sdk.addPackage('pub:dox_sentry', sentryVersion);
+    SentryScrubber scrubber = config.scrubber;
     o.addEventProcessor(
       RequestScopeProcessor(
         UrlMask(config.hiddenQueryKeys),
         config.maxBreadcrumbs,
+        scrubber,
       ),
     );
-    o.beforeSendLog = const LogTraceProcessor().apply;
+    o.beforeBreadcrumb = BreadcrumbRouter(scrubber).route;
+    o.beforeSend = (SentryEvent event, Hint hint) => scrubber.event(event);
+    o.beforeSendTransaction = (SentryTransaction transaction, Hint hint) =>
+        scrubber.transaction(transaction);
+    o.beforeSendLog = LogTraceProcessor(scrubber).apply;
   }
 
   @override

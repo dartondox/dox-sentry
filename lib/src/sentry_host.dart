@@ -18,5 +18,7 @@ class SentryHost {
   final SentryConfig config;
   final UrlMask urlMask;
   final KeyMask keyMask;
-  final PendingCaptures pending = PendingCaptures();
+  late final PendingCaptures pending = PendingCaptures(
+    config.maxPendingCaptures,
+  );
 }

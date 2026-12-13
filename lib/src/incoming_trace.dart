@@ -44,11 +44,19 @@ class IncomingTrace {
 
   static SentryTraceHeader? _parent(String? Function(String name) header) {
     try {
-      String? s = header('sentry-trace');
+      String? s = header('sentry-trace')?.trim().toLowerCase();
       if (s != null && s.isNotEmpty) {
         List<String> p = s.split('-');
-        if (p.length >= 2 && validIds(p[0].toLowerCase(), p[1].toLowerCase())) {
-          return SentryTraceHeader.fromTraceHeader(s.toLowerCase());
+        if (p.length >= 2 && validIds(p[0], p[1])) {
+          // the flag is `1` or `0`; anything else is no flag (not `false`)
+          bool? sampled = p.length == 3 && (p[2] == '1' || p[2] == '0')
+              ? p[2] == '1'
+              : null;
+          return SentryTraceHeader(
+            SentryId.fromId(p[0]),
+            SpanId.fromId(p[1]),
+            sampled: sampled,
+          );
         }
       }
     } catch (_) {

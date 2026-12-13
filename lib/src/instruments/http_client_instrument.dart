@@ -149,6 +149,9 @@ class HttpClientInstrument extends Instrument {
         elapsed: elapsed,
         failed: failed,
         data: () => _data(method, url, status),
+        crumbCategory: 'http',
+        crumbType: 'http',
+        crumbData: () => _crumbData(method, description, status),
       );
       return;
     }
@@ -162,10 +165,25 @@ class HttpClientInstrument extends Instrument {
       ),
     );
     rs.addCrumb(
-      '$description ${status ?? 'no response'}',
-      'http.client',
+      description,
+      'http',
       failed ? SentryLevel.error : SentryLevel.info,
+      type: 'http',
+      data: () => _crumbData(method, description, status),
     );
+  }
+
+  /// the data of a breadcrumb of type `http`: the URL is the masked one
+  Map<String, Object> _crumbData(
+    String method,
+    String description,
+    int? status,
+  ) {
+    return <String, Object>{
+      'url': description.substring(method.length + 1),
+      'method': method,
+      'status_code': ?status,
+    };
   }
 
   Map<String, Object> _data(String method, Uri url, int? status) {

@@ -17,13 +17,20 @@ class SpanRecorder {
   const SpanRecorder();
 
   /// [elapsed] is the time the call took, so the span starts that long
-  /// before now. [data] has no secret: the caller made it clean.
+  /// before now. [data] has no secret: the caller made it clean. The
+  /// breadcrumb has the text and the category of the span, unless the
+  /// `crumb...` arguments say else; its [crumbData] runs only when an event
+  /// takes the breadcrumb.
   void record({
     required String operation,
     required String description,
     Duration elapsed = Duration.zero,
     bool failed = false,
     SpanData? data,
+    String? crumbMessage,
+    String? crumbCategory,
+    String? crumbType,
+    SpanData? crumbData,
   }) {
     RequestScope? rs = RequestScope.current;
     if (rs == null) return;
@@ -48,9 +55,11 @@ class SpanRecorder {
       );
     }
     rs.addCrumb(
-      description,
-      operation,
+      crumbMessage ?? description,
+      crumbCategory ?? operation,
       failed ? SentryLevel.error : SentryLevel.info,
+      type: crumbType,
+      data: crumbData,
     );
   }
 }

@@ -18,11 +18,19 @@ class ErrorBridge {
   }
 
   /// Captures [error] and marks the request that runs now as failed (its
-  /// transaction gets `internal_error`). The capture has no queue limit:
-  /// every error is sent, as long as the memory holds.
+  /// transaction gets `internal_error`). The capture does not use the queue
+  /// of the SDK, which drops a capture past `maxQueueSize` with no sign.
+  /// The number of captures that wait for an upload is limited by
+  /// `maxPendingCaptures`; past it the error is dropped and counted.
   void capture(Object error, StackTrace stackTrace) {
     RequestScope? rs = RequestScope.current;
-    if (rs != null) rs.failed = true;
+    if (rs != null) {
+      rs.failed = true;
+      // the request data now: the request may end before the event is built
+      rs.requestInfo(_host.urlMask);
+    }
+    // each capture holds its event until the upload ends: a limit
+    if (!_host.pending.admit()) return;
     _host.pending.add(
       _internals.captureException(error, stackTrace, rs?.scope),
     );

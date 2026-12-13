@@ -97,6 +97,10 @@ class MailInstrument extends Instrument {
       operation: 'notification.send',
       description: '$name via $channelName',
       failed: error != null,
+      crumbData: () => <String, Object>{
+        'notification': name,
+        'channel': channelName,
+      },
       data: () => <String, Object>{
         'dox.notification.name': name,
         'dox.notification.channel': channelName,

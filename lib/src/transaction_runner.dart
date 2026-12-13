@@ -86,6 +86,8 @@ class TransactionRunner {
     // request builds its data now, for its transaction
     rs.releaseRequest(_runtime.urlMask, keepInfo: tx != null);
     if (tx == null) return;
+    // each capture holds its transaction until the upload ends: a limit
+    if (!_runtime.pending.admit()) return;
     if (httpStatus != null) tx.setData('http.response.status_code', httpStatus);
     SpanStatus finalStatus =
         status ??
