@@ -19,8 +19,16 @@ class DoxSentryHttpClient extends http.BaseClient {
   final DoxHttpPackageClient _inner;
 
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) =>
-      Zone.root.run(() => _inner.send(request));
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    // The call runs in the root zone, and its answer goes through a
+    // completer of the caller's zone: a future of the root zone must not
+    // reach a listener in an error zone (Dox runs each request in one).
+    Completer<http.StreamedResponse> done = Completer<http.StreamedResponse>();
+    Zone.root.run(() {
+      _inner.send(request).then(done.complete, onError: done.completeError);
+    });
+    return done.future;
+  }
 
   @override
   void close() => _inner.close();
