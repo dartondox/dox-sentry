@@ -65,6 +65,45 @@ void main() {
     }
   });
 
+  test('SQLite: a double-quoted token where a value stands is withheld', () {
+    // SQLite reads "abc" as a text when no column has that name
+    for (String sql in <String>[
+      'UPDATE users SET api_token = "sk_live_abcDEF123" WHERE id = 1',
+      'SELECT * FROM users WHERE email = "alice_secret_token"',
+      'SELECT * FROM users WHERE "email" = "alice_secret_token"',
+      'SELECT * FROM users WHERE id IN ("a1", "b2")',
+      'INSERT INTO "users" ("email") VALUES ("alice_secret")',
+      'SELECT * FROM "users" WHERE "name" LIKE "abc"',
+      'SELECT * FROM "users" WHERE "id" BETWEEN 1 AND "abc"',
+      'SELECT * FROM "users" WHERE "a" = lower("abc")',
+      'SELECT * FROM "users" WHERE "a" = (("abc"))',
+      'SELECT * FROM "users" WHERE "a" = ANY("abc")',
+      'SELECT * FROM "users" LIMIT "abc"',
+    ]) {
+      expect(clean(sql, lite), isNull, reason: sql);
+    }
+    // Postgres reads "abc" as a name only
+    expect(
+      clean('UPDATE users SET api_token = "abc" WHERE id = 1'),
+      'UPDATE users SET api_token = "abc" WHERE id = ?',
+    );
+  });
+
+  test('SQLite: the names of the query builder stay visible', () {
+    for (String sql in <String>[
+      'SELECT "id","users"."email" as "mail" FROM "users" WHERE "name" like @name_p0 LIMIT @dox_limit',
+      'SELECT count(*) as total, max("price") FROM "users" WHERE "id" > @id_p0 GROUP BY "team" HAVING sum("n") > @n',
+      'UPDATE "users" SET "name" = @name_p1, "age" = @age_p2 WHERE "id" = @id_p0',
+      'INSERT INTO "users" ("id","name") VALUES (@id_p0,@name_p1) ON CONFLICT ("id") DO UPDATE SET "name" = excluded."name"',
+      'SELECT * FROM "a" INNER JOIN "b" ON "a"."id" = "b"."a_id" WHERE ("x" = @x OR "y" = @y) ORDER BY "a"."id" desc',
+      'SELECT * FROM "users" WHERE "id" IN (SELECT "user_id" FROM "posts" WHERE "n" > @n)',
+      'SELECT CASE WHEN "a" > @a THEN @b ELSE @c END FROM "t"',
+      'SELECT DISTINCT "name" FROM "users" WHERE "x" BETWEEN @a AND @b',
+    ]) {
+      expect(clean(sql, lite), sql, reason: sql);
+    }
+  });
+
   test('numbers become ? and placeholders stay', () {
     expect(
       clean('SELECT a FROM t WHERE x = 1e10 AND y = 0xFF AND z = 2.5'),
@@ -94,8 +133,10 @@ void main() {
     expect(clean('SELECT "a b" FROM t'), isNull);
     expect(clean('SELECT "a""b" FROM t'), isNull);
     expect(clean('SELECT "1a" FROM t'), isNull);
-    // the known limit: SQLite can not tell a word-like "value" from a name
-    expect(clean('SELECT * FROM t WHERE pw = "hunter2"', lite), isNotNull);
+    // SQLite: a word-like "value" after an operator is withheld
+    expect(clean('SELECT * FROM t WHERE pw = "hunter2"', lite), isNull);
+    // the known limit: in the list of columns a text and a name look the same
+    expect(clean('SELECT "hunter2" FROM t', lite), isNotNull);
     expect(clean('SELECT * FROM t WHERE e = "ann@x.com"', lite), isNull);
   });
 

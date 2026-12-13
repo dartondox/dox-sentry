@@ -111,6 +111,30 @@ class SqlFuzz {
     ]);
   }
 
+  /// A double-quoted word where SQLite reads a text if no column has that
+  /// name: after an operator, in a list of values, as an argument.
+  String sqliteText() {
+    String t = '"SECRET${_pick(<String>['', '_a1', 'x'])}"';
+    return _pick(<String>[
+      ' = $t',
+      ' != $t',
+      ' < $t',
+      ' LIKE $t',
+      ' IN ($t, $t)',
+      ' IN (@a, $t)',
+      ' BETWEEN 1 AND $t',
+      ' BETWEEN $t AND 9',
+      ' VALUES ($t)',
+      ' VALUES (@a, $t)',
+      ' = lower($t)',
+      ' = (($t))',
+      ' + $t',
+      ' LIMIT $t',
+      ' = ANY($t)',
+      ' = coalesce(@a, $t)',
+    ]);
+  }
+
   String query() {
     StringBuffer b = StringBuffer(
       _pick(<String>['SELECT ', 'UPDATE t SET a = ', 'DELETE FROM t WHERE ']),
@@ -123,6 +147,10 @@ class SqlFuzz {
           b.write(literal());
         case 1:
           b.write(name());
+          // the text of SQLite comes after a name: `"a" = "SECRET"`
+          if (dialect == SqlDialect.sqlite && _r.nextBool()) {
+            b.write(sqliteText());
+          }
         case 2:
           b.write(comment());
         default:

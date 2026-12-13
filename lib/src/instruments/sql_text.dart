@@ -113,15 +113,22 @@ class SqlText {
     StringBuffer? out;
     int copied = 0;
     int i = 0;
+    // SQLite reads a double-quoted token as a text when no column has
+    // that name: where the token stands decides if it is a name
+    _SqliteContext? lite = dialect == SqlDialect.sqlite
+        ? _SqliteContext()
+        : null;
     while (i < n) {
       int c = sql.codeUnitAt(i);
       if (_space(c)) {
         i++;
       } else if (_nameStart(c)) {
+        int wordStart = i;
         i++;
         while (i < n && _nameChar(sql.codeUnitAt(i))) {
           i++;
         }
+        lite?.word(sql.substring(wordStart, i));
       } else if (_digit(c)) {
         // a number: digits, letters (hex, an exponent), `.` and `_`
         int start = i;
@@ -133,20 +140,31 @@ class SqlText {
         b.write(sql.substring(copied, start));
         b.write('?');
         copied = i;
+        lite?.other();
       } else if (c == 0x22) {
         // "name": Postgres and SQLite
         if (dialect != SqlDialect.postgres && dialect != SqlDialect.sqlite) {
           return null;
         }
-        i = _quotedName(sql, i, 0x22);
-        if (i < 0) return null;
+        int end = _quotedName(sql, i, 0x22);
+        if (end < 0) return null;
+        // on SQLite a token where a value stands may be a text, unless a
+        // `.` follows: `"t"."col"` is a name
+        if (lite != null &&
+            lite.valueLike &&
+            !(end < n && sql.codeUnitAt(end) == 0x2E)) {
+          return null;
+        }
+        i = end;
+        lite?.quoted();
       } else if (c == 0x60) {
-        // `name`: MySQL and SQLite
+        // `name`: MySQL and SQLite (always a name)
         if (dialect != SqlDialect.mysql && dialect != SqlDialect.sqlite) {
           return null;
         }
         i = _quotedName(sql, i, 0x60);
         if (i < 0) return null;
+        lite?.quoted();
       } else if (c == 0x40 || c == 0x3A) {
         // @name or :name, or a plain `:` (eg. `::int`)
         if (i + 1 < n && _nameStart(sql.codeUnitAt(i + 1))) {
@@ -154,8 +172,10 @@ class SqlText {
           while (i < n && _nameChar(sql.codeUnitAt(i))) {
             i++;
           }
+          lite?.other();
         } else if (c == 0x3A) {
           i++;
+          lite?.punct(c);
         } else {
           return null;
         }
@@ -175,15 +195,18 @@ class SqlText {
         // `-`, not `--`
         if (i + 1 < n && sql.codeUnitAt(i + 1) == 0x2D) return null;
         i++;
+        lite?.punct(c);
       } else if (c == 0x2F) {
         // `/`, not `/*`
         if (i + 1 < n && sql.codeUnitAt(i + 1) == 0x2A) return null;
         i++;
+        lite?.punct(c);
       } else if (c == 0x2A && i + 1 < n && sql.codeUnitAt(i + 1) == 0x2F) {
         // `*/` with no `/*`: unsafe
         return null;
       } else if (c < 0x80 && _punct[c] == 1) {
         i++;
+        lite?.punct(c);
       } else {
         return null;
       }
@@ -236,4 +259,170 @@ class SqlText {
   static bool _nameStart(int c) => _letter(c) || c == 0x5F || c > 0x7F;
 
   static bool _nameChar(int c) => _nameStart(c) || _digit(c);
+}
+
+/// Where a token stands in an SQLite text. SQLite reads `"abc"` as a text
+/// when no column has that name, so a double-quoted token may be a value
+/// (`WHERE email = "abc"`). The query builder writes a double-quoted token
+/// only as a name and writes each value as a placeholder. So a token is
+/// taken as a name only where a name stands: it is a value when it comes
+/// after an operator or a word like `like`, or inside a list of values
+/// (`VALUES (...)`, `IN (...)`, the arguments of a function). A token that
+/// follows a `.` is a name always. The one position that stays open is the
+/// list of columns after `SELECT`, where a name and a text look the same.
+class _SqliteContext {
+  /// the last token: a bare word in lower case, `"` for a quoted name, a
+  /// punctuation mark, or `#` for a number or a placeholder
+  String _last = '';
+  String _beforeLast = '';
+
+  /// one entry for each open `(`: true when it holds values
+  final List<bool> _groups = <bool>[false];
+
+  bool _between = false;
+
+  static const Set<String> _operators = <String>{
+    '=', '<', '>', '!', '+', '-', '*', '/', '%', '|', '&', '^', '~', //
+  };
+
+  /// words after which a value comes
+  static const Set<String> _valueWords = <String>{
+    'like',
+    'glob',
+    'regexp',
+    'match',
+    'between',
+    'limit',
+    'offset',
+    'then',
+    'else',
+    'escape',
+    'is',
+    'default',
+    'values',
+    'in',
+    'any',
+    'all',
+    'some',
+    'row',
+  };
+
+  /// words that open a plain group of the statement, not a call
+  static const Set<String> _structure = <String>{
+    'select',
+    'distinct',
+    'from',
+    'where',
+    'and',
+    'or',
+    'not',
+    'on',
+    'set',
+    'as',
+    'by',
+    'having',
+    'case',
+    'join',
+    'inner',
+    'left',
+    'right',
+    'cross',
+    'outer',
+    'using',
+    'conflict',
+    'returning',
+    'with',
+    'union',
+    'exists',
+    'update',
+    'into',
+    'table',
+    'recursive',
+    'materialized',
+  };
+
+  /// the aggregates that the query builder writes with a column name
+  static const Set<String> _aggregates = <String>{
+    'count',
+    'sum',
+    'avg',
+    'min',
+    'max',
+  };
+
+  static const Set<String> _tableBefore = <String>{
+    'into',
+    'table',
+    'update',
+    'join',
+    'from',
+  };
+
+  /// true when a double-quoted token here may be a value
+  bool get valueLike {
+    if (_last == '.') return false;
+    if (_groups.last) return true;
+    if (_operators.contains(_last)) return true;
+    return _valueWords.contains(_last);
+  }
+
+  void word(String text) {
+    String w = text.toLowerCase();
+    if (w == 'between') _between = true;
+    if (w == 'select' && _groups.last) _groups[_groups.length - 1] = false;
+    if (w == 'and' && _between) {
+      _between = false;
+      // the second value of BETWEEN follows
+      _set('between');
+      return;
+    }
+    _set(w);
+  }
+
+  void quoted() => _set('"');
+
+  void other() => _set('#');
+
+  void punct(int c) {
+    String p = String.fromCharCode(c);
+    if (p == '(') {
+      _groups.add(_opens());
+    } else if (p == ')') {
+      if (_groups.length > 1) _groups.removeLast();
+    }
+    _set(p);
+  }
+
+  /// true when the `(` that comes now opens a list of values
+  bool _opens() {
+    String last = _last;
+    if (last == '"') return false;
+    if (last == '(' || last == ',' || last == '' || last == '#') {
+      return _groups.last;
+    }
+    if (_operators.contains(last)) return true;
+    if (last.length == 1 && !_isWordStart(last)) return _groups.last;
+    if (last == 'values' ||
+        last == 'in' ||
+        last == 'any' ||
+        last == 'all' ||
+        last == 'some' ||
+        last == 'row') {
+      return true;
+    }
+    if (_aggregates.contains(last)) return false;
+    if (_structure.contains(last)) return _groups.last;
+    // a bare name: a list of columns after the table, else a function
+    return !_tableBefore.contains(_beforeLast);
+  }
+
+  static bool _isWordStart(String c) {
+    int u = c.codeUnitAt(0);
+    return (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A) || u == 0x5F;
+  }
+
+  void _set(String token) {
+    _beforeLast = _last;
+    _last = token;
+  }
 }
