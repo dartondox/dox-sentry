@@ -89,6 +89,36 @@ void main() {
     );
   });
 
+  test('SQLite: more places where a double-quoted token can be a text', () {
+    for (String sql in <String>[
+      'SELECT * FROM users WHERE "secret" = email',
+      'SELECT * FROM users WHERE ("secret" = email)',
+      'SELECT * FROM users WHERE x = (SELECT "secret")',
+      'SELECT * FROM users WHERE x IN (SELECT "secret")',
+      'SELECT * FROM users WHERE x IS NOT "secret"',
+      'SELECT * FROM users WHERE NOT "secret"',
+      'SELECT CASE "secret" WHEN 1 THEN 2 END FROM t',
+      'SELECT CASE WHEN "secret" = name THEN 1 END FROM t',
+      'SELECT max("secret", name) FROM t',
+      'SELECT count("secret") FROM t',
+      'SELECT * FROM t WHERE a = 1 AND "secret"',
+      'SELECT * FROM t WHERE a = "secret" AND b = @b',
+      'SELECT * FROM t WHERE "secret" = @a OR "x" = "secret"',
+      'SELECT * FROM t WHERE "id" = (SELECT "secret" FROM t)',
+      'SELECT * FROM t WHERE "a" = "b"',
+      'SELECT * FROM t WHERE "a" = "t"."b"',
+    ]) {
+      expect(clean(sql, lite), isNull, reason: sql);
+    }
+    // the places where a name and a text look the same stay open
+    for (String sql in <String>[
+      'SELECT "a" FROM "t" ORDER BY "b"',
+      'SELECT "a" as "b" FROM "t"',
+    ]) {
+      expect(clean(sql, lite), sql);
+    }
+  });
+
   test('SQLite: the names of the query builder stay visible', () {
     for (String sql in <String>[
       'SELECT "id","users"."email" as "mail" FROM "users" WHERE "name" like @name_p0 LIMIT @dox_limit',

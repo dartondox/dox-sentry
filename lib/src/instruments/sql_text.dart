@@ -10,6 +10,10 @@ enum SqlDialect { postgres, mysql, sqlite, other }
 /// punctuation); numbers become `?`. Anything else (a quote of a text, a
 /// comment, a backslash, a `$` that is not a placeholder, ...) makes the
 /// text unsafe: then no text is sent and no table is read from it.
+///
+/// On SQLite a double-quoted token can also be a text, so each one must
+/// stand where the query builder writes a name (see the rule at the end of
+/// this file); else the text is unsafe too.
 class SqlText {
   const SqlText(this.operation, this.table);
 
@@ -115,9 +119,7 @@ class SqlText {
     int i = 0;
     // SQLite reads a double-quoted token as a text when no column has
     // that name: where the token stands decides if it is a name
-    _SqliteContext? lite = dialect == SqlDialect.sqlite
-        ? _SqliteContext()
-        : null;
+    _SqliteNames? lite = dialect == SqlDialect.sqlite ? _SqliteNames() : null;
     while (i < n) {
       int c = sql.codeUnitAt(i);
       if (_space(c)) {
@@ -148,15 +150,8 @@ class SqlText {
         }
         int end = _quotedName(sql, i, 0x22);
         if (end < 0) return null;
-        // on SQLite a token where a value stands may be a text, unless a
-        // `.` follows: `"t"."col"` is a name
-        if (lite != null &&
-            lite.valueLike &&
-            !(end < n && sql.codeUnitAt(end) == 0x2E)) {
-          return null;
-        }
+        lite?.quoted(sql.substring(i, end));
         i = end;
-        lite?.quoted();
       } else if (c == 0x60) {
         // `name`: MySQL and SQLite (always a name)
         if (dialect != SqlDialect.mysql && dialect != SqlDialect.sqlite) {
@@ -164,7 +159,8 @@ class SqlText {
         }
         i = _quotedName(sql, i, 0x60);
         if (i < 0) return null;
-        lite?.quoted();
+        // a name always, never a text
+        lite?.other(name: true);
       } else if (c == 0x40 || c == 0x3A) {
         // @name or :name, or a plain `:` (eg. `::int`)
         if (i + 1 < n && _nameStart(sql.codeUnitAt(i + 1))) {
@@ -211,6 +207,7 @@ class SqlText {
         return null;
       }
     }
+    if (lite != null && !lite.valid) return null;
     if (out == null) return sql;
     if (copied < n) out.write(sql.substring(copied));
     return out.toString();
@@ -261,168 +258,325 @@ class SqlText {
   static bool _nameChar(int c) => _nameStart(c) || _digit(c);
 }
 
-/// Where a token stands in an SQLite text. SQLite reads `"abc"` as a text
-/// when no column has that name, so a double-quoted token may be a value
-/// (`WHERE email = "abc"`). The query builder writes a double-quoted token
-/// only as a name and writes each value as a placeholder. So a token is
-/// taken as a name only where a name stands: it is a value when it comes
-/// after an operator or a word like `like`, or inside a list of values
-/// (`VALUES (...)`, `IN (...)`, the arguments of a function). A token that
-/// follows a `.` is a name always. The one position that stays open is the
-/// list of columns after `SELECT`, where a name and a text look the same.
-class _SqliteContext {
-  /// the last token: a bare word in lower case, `"` for a quoted name, a
-  /// punctuation mark, or `#` for a number or a placeholder
-  String _last = '';
-  String _beforeLast = '';
+/// The tokens of an SQLite text, and the rule for its double-quoted tokens.
+///
+/// SQLite reads `"abc"` as a text when no column has that name. So a
+/// double-quoted token can be a value (`WHERE email = "abc"`). The query
+/// builder of dox_orm writes a double-quoted token only as a name, and
+/// writes each value as a placeholder. So the text is sent only when each
+/// double-quoted token stands in a place where the query builder writes a
+/// name, and the words around it have the shape that the builder writes.
+/// Else the whole text is withheld. These are the places:
+/// - a table, after `FROM`, `JOIN`, `INTO`, `UPDATE` or `TABLE`
+/// - an alias, after `AS`
+/// - a list of columns, after the table of an `INSERT` or after `CONFLICT`
+/// - the list after `SELECT` (or `DISTINCT`), when `FROM` follows it
+/// - the list after `RETURNING`
+/// - the list after `ORDER BY` or `GROUP BY`
+/// - the only argument of `sum`, `avg`, `min`, `max`, `date` or `time`
+/// - the left side of a comparison (after `WHERE`, `AND`, `OR`, `ON`,
+///   `HAVING`, `SET`, `NOT`, `WHEN` or `(`) when the right side has the
+///   shape of the builder: a placeholder, a number, `NULL`, a list in
+///   `IN`, `date(...)`, `time(...)`, or a name
+/// - the right side of a comparison, when it is a name: both sides have a
+///   table (`"a"."id" = "b"."a_id"`), or it is `excluded."col"`, or it is
+///   the name of the left side (`"age" = "age" + @n`)
+///
+/// Known limits: in the list after `SELECT`, after `ORDER BY` or `GROUP BY`
+/// and after `AS`, a name and a text look the same, so `SELECT "abc" FROM t`
+/// is sent. The unqualified `whereColumn('a', 'b')` is withheld.
+class _SqliteNames {
+  final List<_Tok> _t = <_Tok>[];
 
-  /// one entry for each open `(`: true when it holds values
-  final List<bool> _groups = <bool>[false];
+  void word(String text) => _t.add(_Tok(_word, text.toLowerCase()));
 
-  bool _between = false;
+  void quoted(String text) => _t.add(_Tok(_dq, text));
 
-  static const Set<String> _operators = <String>{
-    '=', '<', '>', '!', '+', '-', '*', '/', '%', '|', '&', '^', '~', //
-  };
+  void other({bool name = false}) =>
+      _t.add(_Tok(name ? _word : _val, name ? '`' : '#'));
 
-  /// words after which a value comes
-  static const Set<String> _valueWords = <String>{
-    'like',
-    'glob',
-    'regexp',
-    'match',
-    'between',
-    'limit',
-    'offset',
-    'then',
-    'else',
-    'escape',
-    'is',
-    'default',
-    'values',
-    'in',
-    'any',
-    'all',
-    'some',
-    'row',
-  };
+  void punct(int c) => _t.add(_Tok(_punct, String.fromCharCode(c)));
 
-  /// words that open a plain group of the statement, not a call
-  static const Set<String> _structure = <String>{
-    'select',
-    'distinct',
-    'from',
+  static const int _word = 0;
+  static const int _dq = 1;
+  static const int _val = 2;
+  static const int _punct = 3;
+
+  static const Set<String> _before = <String>{
     'where',
     'and',
     'or',
-    'not',
     'on',
-    'set',
-    'as',
-    'by',
     'having',
-    'case',
-    'join',
-    'inner',
-    'left',
-    'right',
-    'cross',
-    'outer',
-    'using',
-    'conflict',
-    'returning',
-    'with',
-    'union',
-    'exists',
-    'update',
-    'into',
-    'table',
-    'recursive',
-    'materialized',
+    'set',
+    'not',
+    'when',
   };
 
-  /// the aggregates that the query builder writes with a column name
-  static const Set<String> _aggregates = <String>{
-    'count',
+  static const Set<String> _tables = <String>{
+    'from',
+    'join',
+    'into',
+    'update',
+    'table',
+  };
+
+  static const Set<String> _calls = <String>{
     'sum',
     'avg',
     'min',
     'max',
+    'date',
+    'time',
+    'datetime',
   };
 
-  static const Set<String> _tableBefore = <String>{
-    'into',
-    'table',
-    'update',
-    'join',
-    'from',
-  };
+  static const String _ops = '=<>!';
 
-  /// true when a double-quoted token here may be a value
-  bool get valueLike {
-    if (_last == '.') return false;
-    if (_groups.last) return true;
-    if (_operators.contains(_last)) return true;
-    return _valueWords.contains(_last);
+  bool _is(int i, int kind, [String? text]) =>
+      i >= 0 &&
+      i < _t.length &&
+      _t[i].kind == kind &&
+      (text == null || _t[i].text == text);
+
+  bool _isOp(int i) => i >= 0 && i < _t.length && _isOpTok(_t[i]);
+
+  bool _isOpTok(_Tok t) => t.kind == _punct && _ops.contains(t.text);
+
+  /// true when each double-quoted token stands where a name stands
+  bool get valid {
+    // one frame for each open `(`: its kind and what it saw last
+    List<_Frame> frames = <_Frame>[_Frame('group')];
+    for (int i = 0; i < _t.length; i++) {
+      _Tok t = _t[i];
+      _Frame f = frames.last;
+      if (t.kind == _word) {
+        String w = t.text;
+        if (w == 'from') f.needFrom = false;
+        if ((w == 'union' || w == 'intersect' || w == 'except') && f.needFrom) {
+          return false;
+        }
+        if (w == 'select' ||
+            w == 'from' ||
+            w == 'where' ||
+            w == 'set' ||
+            w == 'by' ||
+            w == 'having' ||
+            w == 'returning' ||
+            w == 'on' ||
+            w == 'limit' ||
+            w == 'values') {
+          f.last = w;
+        }
+      } else if (t.kind == _punct && t.text == '(') {
+        frames.add(_Frame(_openKind(i, f)));
+      } else if (t.kind == _punct && t.text == ')') {
+        if (f.needFrom) return false;
+        if (frames.length > 1) frames.removeLast();
+      } else if (t.kind == _dq) {
+        // a chain `"a"."b"`, with a word in front (`excluded."b"`)
+        if (_is(i - 1, _punct, '.') && _is(i - 2, _dq)) continue;
+        int end = i;
+        while (_is(end + 1, _punct, '.') && _is(end + 2, _dq)) {
+          end += 2;
+        }
+        // `"t".*`
+        bool star = _is(end + 1, _punct, '.') && _is(end + 2, _punct, '*');
+        if (!_name(i, end, f, star: star)) return false;
+        i = star ? end + 2 : end;
+      }
+    }
+    return !frames.any((_Frame f) => f.needFrom);
   }
 
-  void word(String text) {
-    String w = text.toLowerCase();
-    if (w == 'between') _between = true;
-    if (w == 'select' && _groups.last) _groups[_groups.length - 1] = false;
-    if (w == 'and' && _between) {
-      _between = false;
-      // the second value of BETWEEN follows
-      _set('between');
-      return;
+  String _openKind(int i, _Frame f) {
+    if (i == 0) return 'group';
+    _Tok p = _t[i - 1];
+    if (p.kind == _dq) return 'cols';
+    if (p.kind == _word) {
+      if (p.text == 'conflict') return 'cols';
+      if (_calls.contains(p.text) || p.text == 'count') return 'call:${p.text}';
+      if (p.text == 'in' ||
+          p.text == 'values' ||
+          p.text == 'any' ||
+          p.text == 'all' ||
+          p.text == 'some' ||
+          p.text == 'row') {
+        return 'value';
+      }
+      if (_before.contains(p.text) ||
+          p.text == 'exists' ||
+          p.text == 'select' ||
+          p.text == 'from' ||
+          p.text == 'join' ||
+          p.text == 'as') {
+        return f.kind == 'value' ? 'value' : 'group';
+      }
+      // the table of an INSERT without quotes, or a function
+      if (i >= 2 && _t[i - 2].kind == _word && _t[i - 2].text == 'into') {
+        return 'cols';
+      }
+      return 'value';
     }
-    _set(w);
+    if (p.kind == _punct && (p.text == '(' || p.text == ',')) {
+      return f.kind == 'value' ? 'value' : 'group';
+    }
+    return 'value';
   }
 
-  void quoted() => _set('"');
-
-  void other() => _set('#');
-
-  void punct(int c) {
-    String p = String.fromCharCode(c);
-    if (p == '(') {
-      _groups.add(_opens());
-    } else if (p == ')') {
-      if (_groups.length > 1) _groups.removeLast();
+  /// true when the name in tokens [s] to [e] stands where a name stands
+  bool _name(int s, int e, _Frame f, {bool star = false}) {
+    // `excluded."col"`: the word in front is part of the name
+    bool qualified = e > s || star;
+    int start = s;
+    if (_is(s - 1, _punct, '.') && _is(s - 2, _word)) {
+      qualified = true;
+      start = s - 2;
     }
-    _set(p);
-  }
+    _Tok? prev = start > 0 ? _t[start - 1] : null;
+    int after = star ? e + 3 : e + 1;
+    _Tok? next = after < _t.length ? _t[after] : null;
+    bool prevWord(Set<String> words) =>
+        prev != null && prev.kind == _word && words.contains(prev.text);
+    bool prevPunct(String c) =>
+        prev != null && prev.kind == _punct && prev.text == c;
+    bool nextWord(Set<String> words) =>
+        next != null && next.kind == _word && words.contains(next.text);
+    bool nextPunct(String c) =>
+        next != null && next.kind == _punct && next.text == c;
 
-  /// true when the `(` that comes now opens a list of values
-  bool _opens() {
-    String last = _last;
-    if (last == '"') return false;
-    if (last == '(' || last == ',' || last == '' || last == '#') {
-      return _groups.last;
-    }
-    if (_operators.contains(last)) return true;
-    if (last.length == 1 && !_isWordStart(last)) return _groups.last;
-    if (last == 'values' ||
-        last == 'in' ||
-        last == 'any' ||
-        last == 'all' ||
-        last == 'some' ||
-        last == 'row') {
+    // an alias, a table
+    if (prevWord(const <String>{'as'})) return true;
+    if (prevWord(_tables)) return true;
+    if (prevPunct(',') && f.last == 'from') return true;
+    // the only argument of a call
+    if (f.kind.startsWith('call:') &&
+        prevPunct('(') &&
+        nextPunct(')') &&
+        f.kind != 'call:count') {
       return true;
     }
-    if (_aggregates.contains(last)) return false;
-    if (_structure.contains(last)) return _groups.last;
-    // a bare name: a list of columns after the table, else a function
-    return !_tableBefore.contains(_beforeLast);
+    // a list of columns
+    if (f.kind == 'cols' &&
+        (prevPunct('(') || prevPunct(',')) &&
+        (nextPunct(',') || nextPunct(')'))) {
+      return true;
+    }
+    // the list after SELECT: a FROM must follow
+    if ((prevWord(const <String>{'select', 'distinct'}) ||
+            (prevPunct(',') && f.last == 'select')) &&
+        (nextPunct(',') || nextWord(const <String>{'from', 'as'}))) {
+      f.needFrom = true;
+      return true;
+    }
+    // RETURNING
+    if ((prevWord(const <String>{'returning'}) ||
+            (prevPunct(',') && f.last == 'returning')) &&
+        (next == null || nextPunct(','))) {
+      return true;
+    }
+    // ORDER BY, GROUP BY
+    if ((prevWord(const <String>{'by'}) ||
+            (prevPunct(',') && f.last == 'by')) &&
+        !_isOpTok(next ?? _Tok(_val, '#'))) {
+      return true;
+    }
+    // the right side of a comparison, when it is a name
+    if (prev != null && _isOpTok(prev)) {
+      int o = start - 1;
+      while (_isOp(o - 1)) {
+        o--;
+      }
+      // the left side must be a name too
+      if (!_is(o - 1, _dq)) return false;
+      int lEnd = o - 1;
+      int lStart = lEnd;
+      while (_is(lStart - 1, _punct, '.') && _is(lStart - 2, _dq)) {
+        lStart -= 2;
+      }
+      bool leftQualified = lEnd > lStart || _is(lStart - 1, _punct, '.');
+      if (qualified && leftQualified) return true;
+      // `excluded."col"` (the upsert of the builder)
+      if (_t[start].kind == _word && _t[start].text == 'excluded') return true;
+      // `"age" = "age" + @n`
+      return !qualified && _t[lEnd].text == _t[s].text && lStart == lEnd;
+    }
+    // the left side of a comparison
+    bool leftSide =
+        prevWord(_before) ||
+        (prevPunct('(') && f.kind != 'value' && !f.kind.startsWith('call:')) ||
+        (prevPunct(',') && f.last == 'set');
+    if (!leftSide || next == null) return false;
+    return _right(after);
   }
 
-  static bool _isWordStart(String c) {
-    int u = c.codeUnitAt(0);
-    return (u >= 0x41 && u <= 0x5A) || (u >= 0x61 && u <= 0x7A) || u == 0x5F;
+  /// true when the right side that starts at token [i] has the shape that
+  /// the query builder writes
+  bool _right(int i) {
+    _Tok t = _t[i];
+    if (t.kind == _word) {
+      switch (t.text) {
+        case 'like' || 'glob' || 'regexp' || 'match':
+          return _is(i + 1, _val);
+        case 'between':
+          return _is(i + 1, _val);
+        case 'in':
+          return _is(i + 1, _punct, '(');
+        case 'is':
+          int j = i + 1;
+          if (_is(j, _word, 'not')) j++;
+          return _is(j, _word, 'null');
+        case 'not':
+          if (i + 1 >= _t.length) return false;
+          return _t[i + 1].kind == _word &&
+              const <String>{
+                'like',
+                'glob',
+                'in',
+                'between',
+                'regexp',
+                'match',
+              }.contains(_t[i + 1].text) &&
+              _right(i + 1);
+      }
+      return false;
+    }
+    if (!_isOpTok(t)) return false;
+    int j = i;
+    while (_isOp(j)) {
+      j++;
+    }
+    if (j >= _t.length) return false;
+    _Tok r = _t[j];
+    if (r.kind == _val || r.kind == _dq) return true;
+    if (r.kind == _word) {
+      if (r.text == 'null') return true;
+      if (r.text == 'date' || r.text == 'time' || r.text == 'datetime') {
+        return _is(j + 1, _punct, '(');
+      }
+      // `excluded."col"` of an upsert; a backtick name is never a text
+      return r.text == '`' || (r.text == 'excluded' && _is(j + 1, _punct, '.'));
+    }
+    return false;
   }
+}
 
-  void _set(String token) {
-    _beforeLast = _last;
-    _last = token;
-  }
+class _Tok {
+  const _Tok(this.kind, this.text);
+
+  final int kind;
+  final String text;
+}
+
+class _Frame {
+  _Frame(this.kind);
+
+  /// `group`, `cols`, `value` or `call:<name>`
+  final String kind;
+
+  /// the last word that starts a part of the statement in this frame
+  String last = '';
+
+  /// a name in a SELECT list was seen, and no FROM yet
+  bool needFrom = false;
 }
