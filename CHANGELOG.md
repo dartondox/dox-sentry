@@ -34,3 +34,4 @@ First version.
 - Fix: a breadcrumb with data that points to itself (a cycle) or that is deeper than 32 levels does not throw. The cycle becomes the text `<cycle>`.
 - Fix: an error with a `StackTrace` whose `toString()` throws, or with a `hashCode` or `==` that throws, is still sent, with a stand-in.
 - Fix: a number with an exponent or a leading dot (`.5e-3`, `1E+10`) is one `?` in the SQL text of a span.
+- New: the size of the contexts of a scope is kept and measured again only when a context is set or removed. This keeps the cost of a sampled transaction as before the exact measure. The runtimes that the SDK sets are added up from their texts.
