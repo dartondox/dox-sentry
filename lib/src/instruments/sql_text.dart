@@ -131,12 +131,29 @@ class SqlText {
           i++;
         }
         lite?.word(sql.substring(wordStart, i));
-      } else if (_digit(c)) {
-        // a number: digits, letters (hex, an exponent), `.` and `_`
+      } else if (_digit(c) || _dotNumber(sql, i)) {
+        // a number: digits, letters (hex, an exponent), `.` and `_`, and
+        // the sign of an exponent (`1e-3`, `.5E+2`)
         int start = i;
-        while (i < n &&
-            (_nameChar(sql.codeUnitAt(i)) || sql.codeUnitAt(i) == 0x2E)) {
-          i++;
+        bool hex =
+            c == 0x30 &&
+            i + 1 < n &&
+            (sql.codeUnitAt(i + 1) | 0x20) == 0x78; // 0x...
+        while (i < n) {
+          int d = sql.codeUnitAt(i);
+          if (_nameChar(d) || d == 0x2E) {
+            i++;
+          } else if (!hex &&
+              (d == 0x2B || d == 0x2D) &&
+              i > start &&
+              (sql.codeUnitAt(i - 1) | 0x20) == 0x65 &&
+              i + 1 < n &&
+              _digit(sql.codeUnitAt(i + 1))) {
+            // the sign of an exponent
+            i++;
+          } else {
+            break;
+          }
         }
         StringBuffer b = out ??= StringBuffer();
         b.write(sql.substring(copied, start));
@@ -254,6 +271,16 @@ class SqlText {
   }
 
   static bool _space(int c) => c == 0x20 || c == 0x09 || c == 0x0A || c == 0x0D;
+
+  /// true when a number that starts with `.` (`.5e-3`) starts at [i]: a
+  /// digit follows, and the `.` does not belong to a name (`t.5`)
+  static bool _dotNumber(String sql, int i) {
+    if (sql.codeUnitAt(i) != 0x2E || i + 1 >= sql.length) return false;
+    if (!_digit(sql.codeUnitAt(i + 1))) return false;
+    if (i == 0) return true;
+    int p = sql.codeUnitAt(i - 1);
+    return !(_nameChar(p) || p == 0x22 || p == 0x60 || p == 0x29);
+  }
 
   static bool _digit(int c) => c >= 0x30 && c <= 0x39;
 

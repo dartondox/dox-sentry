@@ -206,6 +206,24 @@ void main() {
     }
   });
 
+  test('a number with an exponent or a leading dot is one ?', () {
+    expect(
+      clean(
+        'SELECT a FROM t WHERE a = .5e-3 AND b = 5.e3 AND c = 1E+10 '
+        'AND d = 1e-3 AND e = .5 AND f = 2.5E-10',
+      ),
+      'SELECT a FROM t WHERE a = ? AND b = ? AND c = ? AND d = ? AND e = ? '
+      'AND f = ?',
+    );
+    // a hex number does not take the sign after its E: `0x1E + 5`
+    expect(clean('SELECT 0x1E+5'), 'SELECT ?+?');
+    // a name with a dot and a digit is not a number
+    expect(
+      clean('SELECT t.a FROM t WHERE x = 1-2'),
+      'SELECT t.a FROM t WHERE x = ?-?',
+    );
+  });
+
   test('numbers become ? and placeholders stay', () {
     expect(
       clean('SELECT a FROM t WHERE x = 1e10 AND y = 0xFF AND z = 2.5'),
