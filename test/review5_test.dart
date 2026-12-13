@@ -390,7 +390,7 @@ void main() {
       rs.run(() {
         const SpanRecorder().record(
           operation: 'db.sql.query',
-          description: 'SELECT ${'x' * 9000}',
+          description: 'SELECT ${'x' * 7500}',
         );
         runner.end(rs, httpStatus: 200);
       });

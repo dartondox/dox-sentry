@@ -1,4 +1,5 @@
-// Tests of the seventh QA round.
+// Tests of the seventh QA round (a few of its checks follow the ticket and
+// the size in the eighth round: see review9_test.dart).
 import 'dart:async';
 import 'dart:convert';
 

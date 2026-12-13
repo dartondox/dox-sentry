@@ -16,7 +16,8 @@ class SizeEstimate {
   const SizeEstimate._();
 
   /// a fixed part for the headers of the envelope and its items, and for
-  /// what the SDK adds after the check (the `sdk` field, timestamps)
+  /// what the SDK adds after the check (timestamps, ids). The texts that
+  /// the SDK writes from its options are counted apart (`envelopeBase`).
   static const int envelopeFixed = 2048;
 
   /// a fixed part for each span (its IDs, times and status)
@@ -169,6 +170,15 @@ class SizeEstimate {
         unknownAttachment;
   }
 
+  /// The header of the envelope item of an attachment: the file name, the
+  /// content type and the type are written in it, and a fixed part is for
+  /// the keys and the length.
+  static int attachmentHeader(SentryAttachment a) =>
+      256 +
+      jsonText(a.filename) +
+      jsonText(a.contentType ?? '') +
+      jsonText(a.attachmentType);
+
   /// An upper bound of the JSON of a list of runtimes: the length of each
   /// text, and a fixed part for the keys and the separators.
   static int runtimeBytes(List<SentryRuntime> list) {
@@ -194,7 +204,9 @@ class SizeEstimate {
     for (SentryAttachment a in scope.attachments) {
       if (!a.addToTransactions) continue;
       Object content = a.bytes;
-      sum += content is Uint8List ? content.length + 512 : unknownAttachment;
+      sum += content is Uint8List
+          ? content.length + attachmentHeader(a)
+          : unknownAttachment;
     }
     return sum;
   }
@@ -209,15 +221,16 @@ class SizeEstimate {
     SentryEvent event,
     Iterable<SentryAttachment> shared,
     Hint hint,
+    int base,
   ) async {
-    int sum = (jsonBytes(event.toJson()) ?? unknownAttachment) + envelopeFixed;
+    int sum = (jsonBytes(event.toJson()) ?? unknownAttachment) + base;
     for (SentryAttachment a in <SentryAttachment>[
       ...shared,
       ...hint.attachments,
     ]) {
       try {
         // a loader that is ready gives its bytes at once
-        sum += (await a.bytes).length + 512;
+        sum += (await a.bytes).length + attachmentHeader(a);
       } catch (_) {
         sum += unknownAttachment;
       }

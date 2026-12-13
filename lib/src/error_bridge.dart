@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:sentry/sentry.dart' show Hint;
+
 import 'pending_captures.dart';
 import 'request_scope.dart';
 import 'sentry_host.dart';
@@ -45,11 +47,12 @@ class ErrorBridge {
       }
       // each capture holds its event until the upload ends: a limit
       if (!_host.pending.admit(CaptureKind.error)) return;
-      CaptureTicket ticket = CaptureTicket()..error = error;
+      Hint hint = Hint();
+      CaptureTicket ticket = CaptureTicket()..hint = hint;
       // `beforeSend` of the provider finds the ticket in the zone and
       // counts the real size of the event
       Future<Object?> sent = runZoned(
-        () => _internals.captureException(error, stackTrace, rs?.scope),
+        () => _internals.captureException(error, stackTrace, rs?.scope, hint),
         zoneValues: <Object, Object>{CaptureTicket.key: ticket},
       );
       _host.pending.add(CaptureKind.error, sent, ticket: ticket);

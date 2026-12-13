@@ -79,10 +79,14 @@ class SentryInternals {
     Object error,
     StackTrace stackTrace,
     Scope? request,
+    Hint hint,
   ) {
     return Sentry.currentHub.captureException(
       error,
       stackTrace: stackTrace,
+      // the SDK gives this same object to each processor and to
+      // `beforeSend`, also when one of them gives back a new event
+      hint: hint,
       withScope: request == null
           ? null
           : (Scope scope) {

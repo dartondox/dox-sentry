@@ -199,18 +199,18 @@ class SentryProvider extends DoxProvider {
     Object? found = Zone.current[CaptureTicket.key];
     SentryHost? host = _host;
     if (found is! CaptureTicket || host == null) return event;
-    // one ticket is for the event of its error: an event that an app
-    // processor sends with `Sentry.captureMessage` while this one is built
-    // has the same zone and the same ticket, and is not counted (like each
-    // static capture)
-    if (found.claimed || !identical(event.throwable, found.error)) {
-      return event;
-    }
+    // One ticket is for the event of its capture, found by its hint: an
+    // event that an app processor sends with `Sentry.captureMessage` while
+    // this one is built has the same zone and the same ticket, but a hint
+    // of its own, and is not counted (like each static capture). A scrubber
+    // or a processor that gives back a new event keeps the hint.
+    if (found.claimed || !identical(hint, found.hint)) return event;
     found.claimed = true;
     int bytes = await SizeEstimate.eventBytes(
       event,
       host.hub.scope.attachments,
       hint,
+      host.envelopeBase(),
     );
     return host.pending.reserve(CaptureKind.error, found, bytes) ? event : null;
   }

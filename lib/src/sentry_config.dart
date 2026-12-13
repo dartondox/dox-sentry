@@ -313,11 +313,14 @@ class SentryConfig {
   /// measured: when the event of an error is complete (after the processors
   /// and the scrubber), dox_sentry counts the UTF-8 length of its JSON as
   /// the SDK writes it, the bytes of the attachments (of the shared scope
-  /// and of the capture), and a fixed part for the envelope. An object
-  /// that JSON can not write is counted as its `toString()`, as the SDK
-  /// writes it, and the event is sent. Past the limit the event is dropped
-  /// and counted. An error that your own code sends with
-  /// `Sentry.captureException` is not counted. The default is 64 MiB.
+  /// and of the capture, with the length of each attachment header), and
+  /// the texts that the SDK writes from its options (release, environment,
+  /// dist, server name, `sdk`) with a fixed part. A scrubber or a processor
+  /// that replaces the event does not change the count. An object that JSON
+  /// can not write is counted as its `toString()`, and the event is sent.
+  /// Past the limit the event is dropped and counted. An error that your
+  /// own code sends with `Sentry.captureException` is not counted. The
+  /// default is 64 MiB.
   final int maxPendingErrorBytes;
 
   /// The same for the transactions that wait. It has its own number, so

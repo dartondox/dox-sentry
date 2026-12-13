@@ -139,6 +139,10 @@ class RequestScope {
     return scope;
   }
 
+  /// the name of the transaction, for its size. Not for app code.
+  @internal
+  String? get name => _name;
+
   /// whether the scope was made already
   bool get hasScope => _scope != null;
 

@@ -37,12 +37,12 @@ class HttpClientInstrument extends Instrument {
   static bool _put = false;
   static bool _headersPut = false;
 
-  /// the span that [_addHeaders] made for a header map
   /// the description that [_addHeaders] made for a header map
   static final Expando<String> _described = Expando<String>(
     'dox_sentry description',
   );
 
+  /// the span that [_addHeaders] made for a header map
   static final Expando<ISentrySpan> _children = Expando<ISentrySpan>(
     'dox_sentry span',
   );

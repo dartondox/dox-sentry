@@ -95,8 +95,13 @@ class TransactionRunner {
     // (user, tags, contexts, extra, fingerprint) and the request are
     // measured now, once, with the attachments that a transaction sends.
     Scope shared = _runtime.hub.scope;
+    // The root of the transaction: what the options write (release, ...,
+    // the `sdk` field), the name (also in the header of the envelope), and
+    // the trace context.
     int bytes =
-        SizeEstimate.envelopeFixed +
+        _runtime.envelopeBase() +
+        2 * SizeEstimate.jsonText(rs.name ?? '') +
+        1024 +
         rs.spanBytes +
         rs.fieldBytes(_runtime.urlMask, _runtime.contextSizes) +
         SizeEstimate.scopeFieldBytes(shared) +

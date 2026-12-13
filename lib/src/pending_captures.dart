@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:sentry/sentry.dart' show Hint;
+
 /// What a capture is, for its own limit.
 enum CaptureKind { error, transaction }
 
@@ -13,10 +15,12 @@ class CaptureTicket {
 
   int bytes = 0;
 
-  /// The error that this capture is for. The event of this error takes the
-  /// ticket (its `throwable` is this object). Other events in the same zone
-  /// (an app processor that sends its own) are not counted.
-  Object? error;
+  /// The `Hint` of this capture. The SDK gives this same object to
+  /// `beforeSend` for the event of this capture, also when a scrubber or a
+  /// processor replaced the event with a new one. An event that an app
+  /// processor sends during the capture has a hint of its own, and is not
+  /// counted.
+  Hint? hint;
 
   /// true when the event took the ticket: it counts for one event only
   bool claimed = false;
