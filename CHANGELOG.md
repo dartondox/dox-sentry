@@ -48,3 +48,5 @@ First version.
 - Fix: the base of the envelope follows an edit in place of the name and the version of the `sdk` field.
 - Fix: a transaction of the request that app code finishes before `dox_sentry` ends it is checked against `maxPendingTransactions` and `maxPendingTransactionBytes` when it is sent, and dropped (and counted) if it does not fit. Its bytes are not held: nothing tells when its upload ends.
 - Fix: `SentryProvider.host` is not a public member any more: it returned a type that the package does not export.
+- Fix: the spans that an app starts are measured by the length of their texts and a fixed part, not by an encode of each span, and the spans that `dox_sentry` made are not counted a second time. This makes a transaction with app spans cheaper.
+- Fix: the `RequestScope` constructor does not take the counter of context changes any more: its type is not public.
