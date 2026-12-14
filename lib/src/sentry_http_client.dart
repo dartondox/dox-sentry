@@ -25,9 +25,29 @@ class DoxSentryHttpClient extends http.BaseClient {
     // reach a listener in an error zone (Dox runs each request in one).
     Completer<http.StreamedResponse> done = Completer<http.StreamedResponse>();
     Zone.root.run(() {
-      _inner.send(request).then(done.complete, onError: done.completeError);
+      _sized(request)
+          .then(_inner.send)
+          .then(done.complete, onError: done.completeError);
     });
     return done.future;
+  }
+
+  /// The SDK sends each envelope as a stream with no length, which goes out
+  /// with `Transfer-Encoding: chunked`. The Sentry ingest rejects a chunked
+  /// body (HTTP 400: "Invalid gzip header", or "invalid envelope header"
+  /// without gzip). So the body is read into memory first, and the request
+  /// is sent with its `Content-Length`. An envelope is small and is held in
+  /// memory anyway, within the limits of `maxPendingErrorBytes` and
+  /// `maxPendingTransactionBytes`.
+  static Future<http.BaseRequest> _sized(http.BaseRequest request) async {
+    if (request.contentLength != null) return request;
+    List<int> body = await request.finalize().toBytes();
+    return http.Request(request.method, request.url)
+      ..headers.addAll(request.headers)
+      ..followRedirects = request.followRedirects
+      ..maxRedirects = request.maxRedirects
+      ..persistentConnection = request.persistentConnection
+      ..bodyBytes = body;
   }
 
   @override
