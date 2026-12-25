@@ -25,7 +25,7 @@ set -euo pipefail
 
 # Each line: the repo, then package:folder for each package in it.
 siblings=(
-  "dox dox_annotation:packages/dox-annotation dox_builder:packages/dox-builder dox_cache:packages/dox-cache dox_core:packages/dox-core"
+  "dox dox_annotation:packages/dox-annotation dox_builder:packages/dox-builder dox_cache:packages/dox-cache dox_core:packages/dox-core dox_http_server:packages/dox-http-server dox_io:packages/dox-io dox_convert:packages/dox-convert dox_http_client:packages/dox-http-client"
   "dox-validation dox_validation:."
   "dox-openapi dox_openapi:."
   "ioredis ioredis:."
@@ -86,6 +86,16 @@ for entry in "${siblings[@]}"; do
     # the repo moved its package into packages/<repo> (a pub workspace)
     if [ "${p#*:}" = . ] && [ -f "$dir/packages/$repo/pubspec.yaml" ]; then
       path="$dir/packages/$repo"
+    fi
+    # not in this branch of the repo (like dox_io before 3.3 is in main)
+    if [ ! -f "$path/pubspec.yaml" ]; then
+      echo "${p%%:*}: not in $dir"
+      continue
+    fi
+    # an earlier line has it: dox_http_client moved from dox-http-native to
+    # dox, and the main branch of dox does not have it yet
+    if [[ "$out" == *"  ${p%%:*}:"* ]]; then
+      continue
     fi
     out+="
   ${p%%:*}:
