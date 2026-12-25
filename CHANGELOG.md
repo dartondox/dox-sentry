@@ -1,3 +1,7 @@
+## Unreleased
+
+- Changed: the package accepts `dox_http_client` 0.1.0.
+
 ## 0.0.1
 
 First version.
