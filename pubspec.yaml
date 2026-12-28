@@ -1,6 +1,6 @@
 name: dox_sentry
 description: Sentry errors, logs, breadcrumbs and traces for Dox apps. It is built on the official sentry package.
-version: 0.0.1
+version: 0.1.0
 repository: https://github.com/dartondox/dox-sentry
 homepage: https://dartondox.dev
 
