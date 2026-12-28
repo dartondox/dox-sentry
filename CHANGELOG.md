@@ -1,6 +1,7 @@
-## Unreleased
+## 0.1.0
 
 - Changed: the package accepts `dox_http_client` 0.1.0.
+- To get this version, change the constraint in your `pubspec.yaml` to `dox_sentry: ^0.1.0`. The constraint `^0.0.1` does not accept it.
 
 ## 0.0.1
 
